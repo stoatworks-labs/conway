@@ -15,7 +15,7 @@ blinkers and pulsars, a gun firing gliders, a soup boiling and then settling int
 rather than captured from Resolume: a 35% soup burning down, newborn cells white, cells that
 have lived forty generations green, the just-dead trailing.*
 
-> **Before you rely on this:** released at **v0.1.0**, and still early days. The automaton is
+> **Before you rely on this:** this is **v0.1.1**, and still early days. The automaton is
 > measured rather than asserted, by a harness that drives the plugin classes themselves headless, at
 > two rasters and on a software renderer. It asks the plugin for the published facts of Life
 > and gets them: the R-pentomino has 116 cells at generation 1103 (118 at 1102), Diehard is gone
@@ -24,12 +24,16 @@ have lived forty generations green, the just-dead trailing.*
 > the lightweight spaceship two cells across. All thirteen rules match an independent stepper
 > cell for cell for 64 generations, on a torus and with dead edges, every cell's age included;
 > Day & Night and Anneal are symmetric under swapping live and dead, as published. Every pixel
-> is the live area it covers, to within float rounding. Fourteen models that are wrong on purpose
-> each fail their check, one-character mutations of the shipped shaders are caught, and all 41
+> is the live area it covers, to within float rounding. Each frame steps the field once however
+> many times Resolume draws it. Seventeen models that are wrong on purpose each fail their check,
+> nine one-character mutations of the shipped shaders and C++ are caught, and all 41
 > parameters over both plugins are shown to change the picture.
-> It's **never been loaded into Resolume on macOS**. The one host it's run in there is the
-> fleet's own test host, `oxbow`, for 120 frames each.
-> On Windows both plugins have been loaded: a build of this source loads, registers and renders
+> On macOS, Resolume has only driven v0.1.1 through Arena's REST API: Arena 7.29 loaded both
+> plugins and read their controls, and the twelve presets are listed, each recalls exactly, and
+> each was drawn there as a still over a test picture. Neither plugin has been used in a show or
+> looked at in Arena's own window. The fleet's own test host, `oxbow`, has run each for 120
+> frames.
+> On Windows both plugins of v0.1.0 have been loaded: a build of that source loads, registers and renders
 > in Resolume Arena 7.27.1 on software rendering (win-lab, Mesa llvmpipe, no GPU, no sound
 > device), with every control matching what the plugins declare (24 and 30 host controls) and
 > Arena's log clean, in the fleet's Arena gate: 15 of 15 checks, with the audio rows skipped.
@@ -37,7 +41,7 @@ have lived forty generations green, the just-dead trailing.*
 > could only confirm some controls one at a time: all 14 of the source's valued controls and 7 of
 > the effect's, with the rest inconclusive (none dead). The harness's own sweep (every one of the
 > 41 parameters moves the picture) covers the rest. Software rendering tells you nothing about a
-> GPU or about speed.
+> GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -147,6 +151,11 @@ the edge is dead, and gliders crash into it.
 Step and Audio Steps advance it. A frame runs at most 32 generations, so at very high speeds on
 a slow frame rate it runs slower than set rather than jumping.
 
+Resolume draws each frame more than once, for its output, its preview and its thumbnails, at the
+same moment. From v0.1.1 only the first draw of a frame moves the field; the others show the same
+generation. Before, every draw counted, so the field ran up to about 1.8 times Speed, and the
+output, the preview and the thumbnails showed different generations.
+
 **Smooth** (0 to 1, default 0.35). A crossfade from the last generation into this one, as a
 share of a generation's period. At 0 every generation is a hard cut; at 1 cells fade in and out
 over the whole period, which reads well at low Speed.
@@ -185,7 +194,11 @@ The Over only:
 
 **Threshold** (0 to 1, default 0.5). How bright a part of the clip must be to count as alive.
 The clip's **brightest channel** is used, not its luma, so a saturated blue counts as well as a
-white; the clip's alpha multiplies it. Each cell asks the one pixel under its centre.
+white; the clip's alpha multiplies it. Each cell asks the one pixel under its centre. Resolume
+hands an effect its clip with the alpha already multiplied in, and before v0.1.1 the plugin
+multiplied by it again, so half-transparent parts of a keyed clip seeded far too weakly: white at
+50% alpha seeded nothing at Threshold 0.4. Now the alpha counts once. Opaque clips seed as they
+always did.
 
 **Feed** (0 to 1, default 0.3). Every generation, each cell under a bright part of the clip is
 reborn with this chance (squared, so the low end of the slider has room: 0.3 is a 9% chance).
@@ -199,6 +212,11 @@ the sound advances the field that many generations, so with Speed at 0 the field
 the beat. **Audio Seeds** (0 to 1, default 0): each onset drops a disc of soup somewhere new, up
 to half the field's height across, at Density. The first frame after a clip trigger
 fires nothing, even if the music is already loud.
+
+From v0.1.1 both follow the beat. Before, Resolume's extra draws of a frame (for the preview and
+the thumbnails) passed no time, and on a draw with no time in it the onset detector forgot the
+music, so the next small rise fired an onset: onsets came nearly four times as often as they
+should. Now no time passing means nothing moves.
 
 ## The Look group
 
@@ -249,9 +267,81 @@ almost nothing at the default: lower Threshold to 0.25.
 
 ## The source is transparent where nothing lives
 
-SW Conway's output is premultiplied: dead cells are transparent, so the field layers over
-whatever is below it in the composition. Use it on Add or Screen for a glow, or Alpha to lay the
-cells over a picture.
+SW Conway's dead cells are transparent, so the field layers over whatever is below it in the
+composition. Use it on Add or Screen for a glow, or Alpha to lay the cells over a picture.
+
+From v0.1.1 it writes straight alpha, which is how Resolume reads a source: a cell's soft edge,
+the rim of a gap, a Smooth crossfade and a fading trail keep their cell's own colour and fade
+only in their transparency. Before, the alpha was applied twice, so all of those came out with
+dark fringes over the layers below.
+
+---
+
+## Presets in Resolume's preset menu
+
+From v0.1.1, Resolume's own preset menu, the dropdown at the top of the panel, has twelve
+presets: six for SW Conway and six for SW Conway Over. Neither plugin has a Preset control of
+its own, so all twelve are Arena-only. Each sets **Rule**, **Edges**, **Speed**, **Smooth**,
+**Pattern**, **Density**, **Auto Reseed**, **Noise**, **Cell Size**, **Gap**, **Palette**,
+**Age Span** and **Trail**; the Over's also set **Feed**, **Clip Colour** and **Backdrop**. All
+but Gosper Gun run on the torus with Auto Reseed on, none adds Noise, and Gap is 0.1 to 0.24
+(the default is 0.12).
+
+For SW Conway:
+
+- **Gosper Gun**: Conway's rule and Gosper's gun, 58 rows at 20 generations a second, Phosphor,
+  Gap 0.24, a six-generation trail. Edges are *Dead*, so the gliders fly off the edge rather
+  than wrap round and wreck the gun, and Auto Reseed is off, so it runs on.
+- **Brian's Brain**: the Brian's Brain rule on a soup, 180 rows at 20 generations a second, Ice,
+  a ten-generation trail.
+- **Maze Bloom**: *Maze* grown from the R-pentomino, 180 rows at 30 generations a second, Smooth
+  0.2, Heat over an Age Span of 200 generations, a two-generation trail: corridors spreading out
+  from the middle.
+- **Day and Night**: the *Day & Night* rule (an ampersand can't go in the name of Arena's preset
+  file) on a 50% soup, 135 rows at 20 generations a second, Spectrum over 100 generations, Gap
+  0.24.
+- **Star Wars Streaks**: *Star Wars* on a soup, 180 rows at 20 generations a second, Heat over
+  20 generations, a ten-generation trail.
+- **Glider Fleet**: Conway with Pattern *Gliders* (a glider in about a third of the blocks),
+  180 rows at 20 generations a second, Smooth 0.5, a twenty-generation trail: gliders crossing
+  the torus until they hit something.
+
+For SW Conway Over, all six seeded from the clip (Pattern *Clip*):
+
+- **Living Mosaic**: Conway, 90 rows at 15 generations a second, Feed 0.6 (a 36% chance), Clip
+  Colour 1, no Backdrop and no trail: the live cells are windows onto the clip, kept crowded
+  where it's bright.
+- **Brian's Brain**: Brian's Brain, 180 rows at 20 a second, Feed 0.5, Ice, a ten-generation
+  trail, the clip at 0.6 behind.
+- **Clip Stencil**: *Day & Night* with Feed 1, so every bright cell is alive every generation;
+  Mono, 180 rows, a two-generation trail, no Backdrop.
+- **Ghost Trails**: Conway, 135 rows at 15 a second, Smooth 0.6 and a thirty-generation trail,
+  Feed 0.3, the clip at 0.2 behind.
+- **Star Wars Burn**: *Star Wars*, 180 rows at 20 a second, Feed 0.4, Heat over 20
+  generations, a ten-generation trail, the clip at 0.5 behind.
+- **Spectrum Bloom**: *Life without Death* (nothing ever dies), 180 rows at 10 a second, Feed
+  0.1, Spectrum over 100 generations, the clip at 0.35 behind.
+
+`presets/arena.json`, in the source, has the exact names and values; the groups above say what
+each value does.
+
+A preset whose **Pattern** differs from the one you're on reseeds the field at once. One that
+only changes the **Rule** carries the field on under the new rule, as changing Rule by hand
+does, and at first it looks like the old rule's leftovers: press **Reseed** to see it from a
+fresh start. All six of the Over's presets use *Clip*, the Over's default, so on the Over that's
+the usual case. **Density** only matters for *Soup* and *Gliders*.
+
+There's nothing to install. The first time Arena or Avenue loads either plugin, it writes all
+twelve into `Documents/Resolume Arena/Presets/Sources/SW Conway/` and
+`Documents/Resolume Arena/Presets/Video Effects/SW Conway Over/` (Avenue's own folders in
+Avenue) before Resolume reads them, so they're there on the first launch. Loaded anywhere but
+Resolume, it writes nothing. They leave **Seed** (which soup), **Audio** (the FFT source),
+**Audio Steps** and **Audio Seeds** (which act only once audio is routed) alone; the Over's also
+leave **Threshold** (tune it for each clip: see *SW Conway Over: your clip is the seed*), **Mix**
+and Arena's own Opacity. **Step** and **Reseed** are buttons and never in a preset. Conway only
+replaces a preset it wrote and you haven't changed: edit one and yours stays, delete one and it
+stays gone. Delete the whole `SW Conway` or `SW Conway Over` folder to get that plugin's back,
+or set the environment variable `STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
 
 ---
 
@@ -266,7 +356,7 @@ cells over a picture.
 - **Time** is Resolume's clock in double precision (it runs to hundreds of millions of
   milliseconds, where a single-precision float can't resolve a frame). Speed times the elapsed
   time is owed; whole generations run and the fraction carries, so the count is exact at any
-  frame rate.
+  frame rate. A second draw of the same moment owes nothing and redraws what the first drew.
 - **The population** of every generation is counted on the graphics card by an occlusion query
   over the live cells, exactly, and read back when it's ready, which drives Auto Reseed.
 - **The picture** averages the grid over each pixel's footprint, weighting every cell by the
@@ -276,9 +366,9 @@ cells over a picture.
 
 ## Performance
 
-At the defaults, on an Apple M4 Max shared with other builds, the median frame is **0.32 ms at
-720p, 0.18 at 1080p and 0.37 at 4K** for SW Conway, and **0.18, 0.26 and 0.71 ms** for SW Conway
-Over; with Cell Size at its smallest (1080 rows, two million cells) 0.19, 0.21 and 0.45 ms.
+At the defaults, on an Apple M4 Max shared with other builds, v0.1.1's median frame is **0.36 ms
+at 720p, 0.37 at 1080p and 0.45 at 4K** for SW Conway, and **0.23, 0.27 and 0.69 ms** for SW
+Conway Over; with Cell Size at its smallest (1080 rows, two million cells) 0.18, 0.22 and 0.45 ms.
 That's 1–4% of a 60 fps frame.
 
 ---
@@ -299,7 +389,17 @@ Feed.
 **Cells look smeared between generations.** That's Smooth: set it to 0 for hard cuts.
 
 **Changing Rule did nothing.** The field carries on under the new rule from where it was; some
-rules change ash slowly. Press Reseed to start the new rule from a soup.
+rules change ash slowly. Press Reseed to start the new rule from a soup. The same goes for a
+preset that keeps your Pattern.
+
+**The field runs fast, or the preview and the output show different generations.** From v0.1.1
+they shouldn't. Resolume draws the same frame again for the preview, the output and a thumbnail,
+and each of those used to step the field. If you still see it, it's a bug worth reporting, with
+the host and version.
+
+**Dark fringes round the cells over another layer.** From v0.1.1 there shouldn't be: SW Conway
+now writes straight alpha, which is what Resolume expects of a source. If you still see them,
+it's a bug worth reporting.
 
 **Neither plugin is in the browser.** Check the folder under Installing, and that Resolume was
 restarted.
@@ -312,7 +412,13 @@ macOS    ~/Library/Logs/conway/conway.YYYY-MM-DD.log
 Windows  %LOCALAPPDATA%\conway\logs\conway.YYYY-MM-DD.log
 ```
 
-It records the GL vendor, renderer and version at load, and which shader failed if one did.
+It records the GL vendor, renderer and version at load, and which shader failed if one did. From
+v0.1.1 an apostrophe in your home folder's name no longer stops the log being written (its folder
+used to be made through a shell command, which a quote broke).
+
+From v0.1.1 both plugins also give Resolume's drawing state back exactly as they found it when
+they load, on every draw and when they unload, and set their own state while they work, so
+whatever Resolume leaves bound can't change their picture. Before, only the draw was covered.
 
 ---
 
@@ -331,13 +437,17 @@ It records the GL vendor, renderer and version at load, and which shader failed 
 - **The literature was checked against Wikipedia** for this release (the LifeWiki, where the
   patterns are published, refuses automated reads), and every number is reproduced by the
   harness's own stepper before the plugin is asked for it.
-- **Never loaded into Resolume on macOS.** Everything numeric was compiled, rendered and measured
-  offline against the plugin classes themselves in a headless GL context, plus an `oxbow` load. No real
-  audio has reached it in a host: the audio controls were checked with a synthetic spectrum only.
+- **In Resolume, only driven through Arena's REST API.** On macOS, Arena 7.29 loaded both plugins
+  of v0.1.1 and read their controls, and the twelve presets are listed, recalled exactly and
+  drawn as stills over a test picture; nobody has watched them moving in Arena's window or used
+  them in a show. The v0.1.1 fixes are proven by the harness, not in Resolume. Everything numeric
+  was compiled, rendered and measured offline against the plugin classes themselves in a headless
+  GL context, plus an `oxbow` load. No real audio has reached it in a host: the audio controls
+  were checked with a synthetic spectrum only. v0.1.1 on Windows: WINDOWS_PENDING.
 - **Never seen on camera footage**, only on Resolume's bundled CG loops and the harness's card.
 - **Only ever run on an Apple M4 Max**, although the macOS build contains an Intel slice. On
   Windows, see the note at the top of this guide.
-- **No presets**, no OpenFX version.
+- **No Preset control**: the twelve presets are only in Resolume's own menu. No OpenFX version.
 - **There's a browser demo** at [conway-demo.stoatworks-labs.com](https://conway-demo.stoatworks-labs.com/).
   It's a port to a web page rather than the plugin: the shaders run unedited in WebGL2, and the
   generation clock, the buttons, the rules, the patterns, the grid and the settle law are

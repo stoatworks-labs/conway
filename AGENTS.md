@@ -7,6 +7,13 @@ resolume plugin that plays conways game of life"). The spec is
 `~/Projects/resolume/specs/SPEC-conway.md`; the briefs are
 `~/Projects/resolume/specs/BRIEF.md` and `BRIEF-ADDENDUM.md`.
 
+Public at github.com/stoatworks-labs/conway, released at **v0.1.0** on
+2026-10-04. **v0.1.1** adds twelve Arena-native presets (below) and the fixes
+under "Resolume's habits, found for v0.1.1" in the traps. On macOS Resolume has
+only driven it through its REST API (Arena 7.29, 2026-11-29: both plugins
+loaded, their controls harvested, the presets listed, recalled and drawn as
+stills); v0.1.1 on Windows: WINDOWS_PENDING.
+
 ## The one idea
 
 **A Life-like cellular automaton is a grid of cells, alive or dead, all
@@ -25,15 +32,20 @@ every rule to an independent stepper bit for bit.
 
 ## How a frame goes
 
-1. **Time** (`Conway.cpp`, `Clock.h`): the host's elapsed time, frame to frame,
-   in double (the unit voted against the wall clock, rosette's code via
-   radar); a jump (backwards, or over 1 s) passes no time and resets the audio
-   analyser. Speed x dt is owed; whole generations run, the fraction carries,
-   at most 32 a frame (the rest dropped, not banked).
+1. **Time** (`Conway.cpp`, `Clock.h`): first the repeat guard (from v0.1.1,
+   the fleet's: see the traps): a draw of the instant already drawn returns
+   at once, compositing the last field, with nothing below run. Otherwise
+   the host's elapsed time, frame to frame, in double (the unit voted against
+   the wall clock between counted frames, rosette's code via radar); a jump
+   (backwards, or over 1 s) passes no time and resets the audio analyser.
+   Speed x dt is owed; whole generations run, the fraction carries, at most
+   32 a frame (the rest dropped, not banked).
 2. **Counts**: the populations whose queries have come back go to the settle
    detector, which may ask for a reseed.
 3. **Audio**: an onset owes Audio Steps generations and drops a patch of soup
-   (Audio Seeds) at a hashed place.
+   (Audio Seeds) at a hashed place. A frame with no time in it moves none of
+   the analyser's filters (from v0.1.1); only the first frame after a reset
+   snaps them.
 4. **Presses**: Step owes one generation; Seed changes restart its sequence of
    soups; Reseed takes the next one; a Pattern change reseeds.
 5. **The grid**: rows from Cell Size, columns from the raster's ASPECT. If the
@@ -97,7 +109,11 @@ picture is the lit area -- which `--coverage` measures per pixel.
 A live cell's colour runs from Newborn to Elder over Age Span generations
 (Spectrum: a hue that turns with age, clamped triangles, no trig); a dead
 cell glows in the trail colour at exp( −since / Trail ), its alpha the same.
-The source is premultiplied and transparent where nothing lives. The Over:
+The colour is premultiplied while it is filtered and crossfaded. **The source
+writes it STRAIGHT** (from v0.1.1: `min( rgb / a, 1 )`, 0 where a is 0),
+because Resolume reads a source's output as straight alpha; it is transparent
+where nothing lives. The harness's `--pipe`/`--film`/`--out` multiply its
+colour by its alpha over black, as the host's compositing would. The Over:
 `mix( clip, life + clip x Backdrop x ( 1 − life alpha ), Mix )`, alpha
 `mix( clip alpha, 1, Mix )`; the clip is read with `texelFetch`, so Mix 0 is
 the clip bit for bit.
@@ -108,7 +124,9 @@ The clip decides a cell by its texel holding the cell's centre, found in
 INTEGER arithmetic ( ( 2c + 1 ) x raster / ( 2 grid ) ), so which pixel
 decides a cell is exact on any GPU; the cell is bright if the brightest
 channel x alpha exceeds Threshold (radar's lesson: luma drops a saturated
-blue). Pattern *Clip* (the Over's default) seeds from it; Feed, every
+blue). The clip arrives PREMULTIPLIED, so that is its brightest channel as
+it comes; v0.1.0 multiplied by alpha again (alpha squared on a soft edge).
+Pattern *Clip* (the Over's default) seeds from it; Feed, every
 generation, rebirths each bright cell with probability Feed²
 (squared so the slider's low end has room).
 
@@ -202,6 +220,98 @@ which reads as the last rule, so the video reseeds on each rule change. The take
 cell range clamps the far corner to `min( grid − 1, c0 + span − 1 )`, which
 is never below `c0`.
 
+### Resolume's habits, found for v0.1.1
+
+Each was a real defect, and each has a check that fails on v0.1.0's code
+(numbers old → new; the full table is in the code commit's message).
+
+**Every draw counted.** Resolume draws each instant two or more times
+(output, preview, thumbnails) with SetTime repeating the time. Conway ran a
+clock tick, an onset, a button read and a count on every one, so the field
+ran up to ~1.8x Speed and onsets fired ~4x as often (`--redraw`, 240 frames
+of music in Resolume's milliseconds drawn three times: 44 onsets and 147
+generations against 12 and 83 drawn once; 3,634,290 of 3,686,400 floats
+different), and output, preview and thumbnails showed different
+generations. **The fleet's repeat guard is now in `UpdateClock`**:
+`kRepeatSeconds` 0.0005, `kMaxRepeats` 8, and more repeats than that in a row
+is a stopped clock, so every draw counts again (a Step press on a frozen
+clock still runs). Before the unit is known a repeat is the exact same raw
+time (the wall clock moves between two draws of one instant); with no host
+time at all it is judged on the wall clock. A repeat runs no generation, no
+onset, no button read and no count, composites the last field onto this
+draw's framebuffer, and doesn't move `lastRawTime` or `lastWallTime`, so the
+unit vote is taken between counted frames only. Before the vote, v0.1.0 ran
+24 generations (the Over 22) on a repeat 40 ms of wall clock later at Speed
+500; now 0. verify.sh's "Repeat draws" films 240 frames of each plugin
+drawn once and three times, byte for byte (v0.1.0: 19,365,046 and 18,525,376
+of 55,296,000 bytes differed). **The wall-to-host clock switch** was checked
+for a sibling's quarter-second leap and is not a defect here (the switching
+frame passes no time); only a stale comment changed.
+
+**A frame with no time in it was a whole release.** The analyser's one-pole
+`coefficient()` returned 1 (snap to target) for dt == 0, so a repeat draw
+dropped the peak to the level, the adaptive flux floor to the repeat's zero
+flux and the kick to nothing, and the next small rise fired an onset
+(compander's bug). Now no time is no movement; only the first frame after a
+reset snaps. `--follower` (no GL): 600 frames of music, every frame fed twice
+more at dt 0, 23 onsets as fed once (v0.1.0: 113, 122 frames firing
+differently).
+
+**Alpha, both ways.** Resolume reads a SOURCE's output as straight alpha and
+hands an EFFECT its input premultiplied. The source wrote premultiplied, so
+the host multiplied twice: dark rims at every antialiased edge and gap,
+crossfades and trails as the square of their glow (`--alpha`: 336,913 rim
+and trail pixels wrong at 1280x720 → 0). The Over multiplied its
+premultiplied clip by alpha again when seeding: white at alpha 0.5 seeded 0
+of 1215 cells at Threshold 0.4 → 1215. Opaque clips are unchanged, and the
+Over's output stays premultiplied with alpha `mix( clip alpha, 1, Mix )`.
+`--coverage` now also scores colour x alpha (v0.1.0's colour was out by
+~0.25).
+
+**The host's GL state, at every entry point.** The old guard (radar's
+`ScopedGLState`) covered ProcessOpenGL only. `--state`, rewritten for a host
+with its own everything bound (its program, VAO, array and unpack buffers,
+separate draw and read framebuffers, a texture on ten units with unit 5
+active, blending with a MAX equation, a scissor, depth test and culling,
+odd pixel alignments) through InitGL, three frames drawn twice each and
+DeInitGL, found InitGL handing back array buffer 0, VAO 0 and unit 5's
+texture 0 (ffglex's scoped bindings reset to 0), ProcessOpenGL handing the
+read framebuffer back as the draw one, and 36 calls failing with the host's
+unpack buffer bound (every allocation read from it, so the state buffers
+never existed); the Over's picture on that host differed in 230,400 of
+230,400 floats. **`HostGLState` (`GLState.h`) now wraps InitGL,
+ProcessOpenGL and DeInitGL**: viewport, scissor box, clear colour, colour
+mask, blend function and equation, the depth/cull/scissor/point-size
+switches, program, VAO, array and unpack buffers, draw and read
+framebuffers, pack and unpack alignment, the active unit and units 0-2; and
+while the plugin works, unit 0 active, no unpack buffer, unpack alignment 4,
+blend, depth, scissor and cull off. 0, 0, 0 now.
+
+**The log folder was `std::system( "mkdir -p '…'" )`**: a forked shell
+inside the host, and a quote in the path (a home folder called O'Brien)
+ended the shell's quoting, so no folder and no log. It is mkdir(2) a folder
+at a time now; `--diag` makes the log under `O'Brien's logs`. The
+constructors take 10–46 µs and touch no disk OUTSIDE Resolume; inside Arena
+or Avenue the first instance in a process also installs the bundled
+presets (`installBundled`, whose logger `presetLog` opens the log itself, so
+don't write that the constructor touches no disk).
+
+**`cwtest --set "Palette=Ice"` set Palette to 0** without a word
+(`strtof` of a word). `--set` takes numbers only and refuses anything else
+with exit 2: an option takes its element index, as `--list` and the README
+order them. verify.sh's Pipe section checks the refusal.
+
+Harness traps from the same work:
+
+- **The `*ForTest` uniforms must also be set in `demo/plugin.js`.** A new one
+  in the shared GLSL (`AlphaTwiceForTest` this time) reaches the page through
+  `check_shaders.py --write`; set it to 0 in `demo/plugin.js` everywhere the
+  plugin sets it (seed, step and composite).
+- **Run `tools/verify.sh` and `tools/mutate.sh` with `TMPDIR` set**: both
+  call `mktemp` (verify.sh's "Repeat draws" films go there).
+- `--redraw` is GPU-only in verify.sh: what it checks is the C++ clock's,
+  and it takes 71 s on the software renderer.
+
 Carried from the fleet and respected here: integer formats need an
 integer-aware PassBuffer (stencil's); allocate before binding; units bound by
 hand and released (`unbindTextureUnits`); a sampler on texture 0 is
@@ -215,8 +325,13 @@ unique names as Arena addresses them; output alpha `mix( clip, 1, Mix )`.
 ## Would this hold on another rasteriser, at another raster?
 
 Every check runs at 1280x720 and at 320x180 on this Mac's GPU, and at 320x180
-on Apple's software renderer (`verify.sh`). CI runs only `--offline` and
-glslc: a macOS runner has no accelerated GL.
+on Apple's software renderer (`verify.sh`), except `--redraw` and `--follower`,
+GPU list only. CI runs only `--offline` and glslc: a macOS runner has no
+accelerated GL. From v0.1.1 `--offline` includes `--follower` and its
+negative control (five offline negatives); nothing else new in v0.1.1 runs in
+CI (`--redraw`, `--alpha`, `--diag`, the rewritten `--state`, the "Repeat
+draws" films, the `--set` refusal, the Arena presets step). The workflows
+were not changed.
 
 | check | bound | why that number | raster / rasteriser |
 | --- | --- | --- | --- |
@@ -228,9 +343,14 @@ glslc: a macOS runner has no accelerated GL.
 | `--settle` | the exact generation | integer counts through the stated law | both rasterisers (the 640x640 run GPU only) |
 | `--settle-law`, `--clock-law` | exact | integer counts; the clock in double, and checkpoints within 1e-6 of a whole generation are not scored (6 and 3 of 36,000) | CPU |
 | `--clock` | dt within 1e-9 s; the count exact | a double ulp at 4.99e8 ms is 6e-8 ms; measured 6.2e-11 s | raster-free |
-| `--coverage` | 4 x ulp( max( cols, rows ) ) / min( cells per pixel ) + 4 x 2⁻²³ | every footprint edge is a float at up to the grid's size, four edges per pixel, over the pixel's width in cells | measured 2.9e-5–1.6e-4 (GPU), 3.3e-5–3.8e-5 (software, 320x180), each inside its own bound; 0 at half-pixel cells |
+| `--coverage` | 4 x ulp( max( cols, rows ) ) / min( cells per pixel ) + 4 x 2⁻²³ | every footprint edge is a float at up to the grid's size, four edges per pixel, over the pixel's width in cells | from v0.1.1 scored on alpha AND on colour x alpha (the straight source over black); measured 2.9e-5–1.7e-4 (GPU), 3.3e-5–3.8e-5 (software, 320x180), each inside its own bound; 0 at half-pixel cells |
 | `--over-check` | exact cells; Mix 0 bit for bit | integer pixel mapping; `texelFetch` and `mix( a, b, 0 ) = a` | both rasters, both rasterisers |
-| `--prime`, `--resize`, `--state`, `--names`, `--cues` | exact | counts, integer state, GL state | raster-free; `--resize` crosses 1280x720 ↔ 320x180 ↔ 960x720 |
+| `--prime`, `--resize`, `--names`, `--cues` | exact | counts, integer state | raster-free; `--resize` crosses 1280x720 ↔ 320x180 ↔ 960x720 |
+| `--state` | every item handed back exactly; 0 calls failed; 0 floats different from a clean host's picture | GL state is API, compared by value; the same 30 frames on a clean and a dirty context run identical integer passes | 320x180, both rasterisers; state is raster-free |
+| `--redraw` | 0 cells, 0 output floats, equal onset and generation counts; 0 generations on a pre-vote repeat; 1 on a Step press on a stopped clock | the guard is on host time, not pixels: a repeat must change nothing | both rasters, GPU only (71 s on the software renderer) |
+| `--follower` | 0 frames firing differently, 0 levels or kicks different | dt 0 must move no filter: equality, not a tolerance | CPU (no GL) |
+| `--alpha` | source: alpha within 1e-3 and colour within 1e-4 of the expected premultiplied colour / alpha (pixels under alpha 1e-4 not scored), and exactly 0 in every channel where nothing is; Over: exact cell counts, no channel over its alpha + 1e-6 | one cell per pixel, so the straight colour is the cell's own and exact; the alpha carries `--coverage`'s float edges (1e-4 at most there); cells by integer mapping | both rasters, both rasterisers |
+| `--diag` | first constructor under 1 ms, log folder untouched by it; the log written under a quoted folder | a fork and exec is milliseconds; the parameter table microseconds | raster-free, both rasterisers |
 
 **Resize mid-run.** The grid is not raster-sized, so a same-shape resize does
 not reallocate; a new aspect does, and the copy runs before the old buffers
@@ -241,7 +361,8 @@ on a resize) fails it.
 
 `cwtest --negative` sets one wrong MODEL at a time -- a test hook in the plugin
 where the model is the plugin's, so the shipped shader computes the wrong
-thing -- and requires the check to fail. All 14 are detected:
+thing -- and requires the check to fail. All 17 are detected (14 before
+v0.1.1; five of them run in `--offline`, and so in CI):
 
 | check | the wrong model |
 | --- | --- |
@@ -259,6 +380,9 @@ thing -- and requires the check to fail. All 14 are detected:
 | `--prime` | the analyser unprimed |
 | `--resize` | the state cleared on a resize |
 | `--cues` | every control ramps between keys |
+| `--follower` (v0.1.1) | every filter snaps on a frame with no time in it (a whole release) |
+| `--redraw` (v0.1.1) | every draw counts as a frame, and the analyser snaps with no time in it |
+| `--alpha` (v0.1.1) | the source written premultiplied, and the Over's clip alpha read twice |
 
 `--clock-law`'s float model fails one of its four cases (13.37 generations a
 second at 60 fps: 2 of 36,000 frames off floor( Speed x elapsed )); the others
@@ -272,12 +396,19 @@ copy of the tree and requires a named check to fail. **The GLSL mutation of
 record**: in the step, `next = ( ( Survive >> n ) & 1u ) != 0u;` became
 `( Survive >> n ) ^ 1u` -- the survival test inverted -- and **`--patterns`
 caught it** (the block and the boat moved, the blinker, toad and beacon
-never came back, both spaceships were lost). Two more GLSL mutants (the torus wrapping the wrong way in
-x, caught by `--reference` on every torus rule; the lit square growing past
-its cell, caught by `--coverage`) and two C++ (the clock banking the
-generations it ran, caught by `--clock-law`; a constant population never
-settled, caught by `--settle-law`) are caught too. This proves the harness
-drives the shaders the plugin ships, not a copy of them: it has none.
+never came back, both spaceships were lost). Nine mutants in all, all
+caught (five before v0.1.1). The other GLSL three: the torus wrapping the
+wrong way in x, caught by `--reference` on every torus rule; the lit square
+growing past its cell, caught by `--coverage`; and (v0.1.1) the source writing
+its colour premultiplied, `rgb / a` → `rgb * a`, caught by `--alpha`. The five
+C++: the clock banking the generations it ran, caught by `--clock-law`; a
+constant population never settled, caught by `--settle-law`; and from v0.1.1
+a repeat draw counted as a new frame (`<` → `>` in `Conway.cpp`'s guard,
+caught by `--redraw`), a frame with no time in it a whole release (`0` → `1`
+in `Audio.cpp`, caught by `--follower`) and the host's texture on unit 0 not
+put back (`0` → `1` in `GLState.h`'s restore loop, caught by `--state`). This
+proves the harness drives the shaders the plugin ships, not a copy of them:
+it has none.
 
 ## The browser demo (2026-10-04)
 
@@ -333,6 +464,14 @@ sub-agent of the release session. What a reader of it must know:
   seven for the Over) because the kit's option rows have one fixed list; with
   the page paused, Smooth's crossfade after a Step press stays at its start
   (no frames run); the Over's clip is the kit's premultiplied one.
+- **v0.1.1 on the page.** The repeat guard isn't ported (the page draws each
+  frame once, so a repeat never arises), nor is the analyser fix (no audio).
+  The source's straight output goes into the page's premultiplied canvas
+  through a blend that multiplies its colour by its alpha
+  (`blendFuncSeparate( SRC_ALPHA, ZERO, ONE, ZERO )`, the source only);
+  `AlphaTwiceForTest` is set to 0 wherever the plugin sets it; the page notes
+  say both. The Arena presets are Resolume's menu, not a control, so the page
+  has none.
 - **The Over's clips** are `spot` (default: lights on black, which Threshold
   0.5 reads as three seeds), `grid`, `scene`, `bars`, `alpha`.
 - **Seen, not a fault:** headless Chrome logs ANGLE's "GPU stall due to
@@ -352,10 +491,15 @@ sub-agent of the release session. What a reader of it must know:
     source/Settle.h        the settle law (offline-checked)
     source/Hash.h          PCG, the GLSL's twin
     source/Shaders.*       kCommon, kClipCommon + seed, copy, step, count, composite
-    source/Conway.*        the plugin: parameters, clock, audio, presses, grid, passes, queries
+    source/Conway.*        the plugin: parameters, clock and repeat guard, audio, presses, grid, passes, queries
+    source/GLState.h       HostGLState: the host's GL state round InitGL, ProcessOpenGL and DeInitGL
     source/PassBuffer.*    stencil's integer-capable buffer
     source/SourcePlugin.cpp, EffectPlugin.cpp   the two registrations
-    source/Audio.*         the primed analyser
+    source/Audio.*         the primed analyser (no time, no movement)
+    source/Diag.*          the log file: mkdir(2), opened by InitGL (or the preset installer's logger)
+    source/ArenaPresets.*  the fleet kit's preset installer, VENDORED (fix the master)
+    cmake/ArenaPresets.cmake   compiles presets/arena/**.xml in (vendored too)
+    presets/arena.json     the twelve Arena presets, by hand; arena/ the built XML; arena-schema.json harvested
     tools/cwtest/          the harness: the rig, the CPU steppers, the checks
     tools/sweep.py, mutate.sh, verify.sh, glslc.sh
     demo/                  the browser demo: plugin.js (the port), shaders.js (generated), vendor/ (the kit)
@@ -369,12 +513,26 @@ probe reads `SW Conway` / `LF01` / source and `SW Conway Over` / `LF02` /
 effect; oxbow selftest renders 120 frames through each; 41 parameters over both
 plugins all move the picture.
 
+Added for v0.1.1 (2026-11-29, same machine): `tools/verify.sh` green against a
+fresh universal build, its oxbow step and its "Arena presets" step included;
+`--redraw`, `--follower`, `--alpha`, `--diag` and the rewritten `--state` pass,
+and each fails on v0.1.0's code (the traps above); 17 negative controls and 9
+mutants, all caught. **In Arena 7.29 on macOS, through its REST API only**:
+both plugins loaded, `arena_presets.py harvest` read their controls (17 on the
+source, 23 on the Over with Arena's Opacity) into `presets/arena-schema.json`,
+all twelve presets are listed and each recalls exactly (`check`), and each was
+drawn there as a still over a test picture (`shots`, a contact sheet). None
+was watched moving, looked at in Arena's own window or used in a show.
+
 Assumed, or not done:
 
-- **Never loaded into Resolume on macOS.** Unknown there: how the 24 and 29
-  parameters present, the clock unit, the FFT bins, whether events arrive as 1
-  then 0.
-- **Windows, in Resolume Arena 7.27.1** (win-lab, Mesa llvmpipe, no GPU, no sound
+- **In Resolume on macOS, only driven through REST** (above). The repeat
+  guard, the follower fix, the alpha and `HostGLState` are proven by the
+  harness against what Resolume does, not watched in Arena. Unknown there:
+  the clock unit as conway's vote meets it, the FFT bins, whether events
+  arrive as 1 then 0.
+- **v0.1.1 on Windows: WINDOWS_PENDING.**
+- **Windows, in Resolume Arena 7.27.1, v0.1.0** (win-lab, Mesa llvmpipe, no GPU, no sound
   device, 2026-10-04): MSVC compiled it first time (ci.yml on the first push, then
   release.yml), and the DLLs release.yml built from the registered tree (b8c3ffb,
   the commit v0.1.0 tags) load from Extra Effects, register as `SW Conway` / `LF01`
@@ -395,6 +553,65 @@ Assumed, or not done:
 - **The palettes** are chosen by eye; the age and trail laws are a look, not a
   measurement of anything.
 - **The bench** was taken while other builds may have shared the machine.
+
+## Arena-native presets (v0.1.1)
+
+Twelve presets in Resolume's own preset menu, written by the fleet kit
+(`~/Projects/infrastructure/stoatworks-backend/resolume-presets/`). SW Conway
+(`presets/arena/Sources/SW Conway/`): Gosper Gun, Brian's Brain, Maze Bloom,
+Day and Night, Star Wars Streaks, Glider Fleet. SW Conway Over
+(`presets/arena/Video Effects/SW Conway Over/`, all Pattern *Clip*): Living
+Mosaic, Brian's Brain, Clip Stencil, Ghost Trails, Star Wars Burn, Spectrum
+Bloom. Each sets Rule, Edges, Speed, Smooth, Pattern, Density, Auto Reseed,
+Noise, Cell Size, Gap, Palette, Age Span and Trail; the Over's also Feed,
+Clip Colour and Backdrop. One ledger, keyed `LF01`, for both plugins
+(`arena_presets_embed(conway_core … LF01)`): `conway_core` is linked into both
+bundles, so either one carries and installs all twelve.
+
+- **There is no Preset control, so every preset is Arena-only and
+  `presets/arena.json` is written by hand.** Edit it, then run
+  `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build <worktree>`,
+  which writes `presets/arena/**.xml`. `cmake/ArenaPresets.cmake` compiles that
+  in, so commit both: the build needs nothing but CMake. verify.sh's "Arena
+  presets" step runs the kit's `build . --check` and fails if the XML is
+  stale; it is skipped loudly when the kit is missing (`ARENA_PRESETS_KIT`
+  overrides the path).
+- **Values are host 0..1, in real units by the `Controls.cpp` mappings**:
+  Speed 0.4337 / 0.4924 / 0.534 / 0.5927 = 10 / 15 / 20 / 30 generations a
+  second; Cell Size 0.6943 / 0.5899 / 0.4937 / 0.4254 = 58 / 90 / 135 / 180
+  rows; Trail 0.2314 / 0.2991 / 0.4147 / 0.5 / 0.6157 / 0.6834 = 2 / 3 / 6 / 10
+  / 20 / 30 generations (0 is off); Age Span 0.4337 / 0.534 / 0.6667 / 0.767 =
+  20 / 40 / 100 / 200 generations. Gap and Feed are the slider (Gap is half a
+  cell at 1, Feed is squared). Choices are written by option NAME ("Day &
+  Night", "Gosper Gun", "Clip"), looked up in `presets/arena-schema.json`,
+  never by position.
+- **"Day and Night" is a file name**: it sets Rule "Day & Night"; an ampersand
+  can't go in Arena's preset file name. Arena drops commas from a listed name
+  too, and the kit's `build` refuses one.
+- **Gosper Gun uses Dead edges and Auto Reseed off**: on the torus its gliders
+  wrap round and wreck the gun (the filming trap above, here at 58 rows and
+  20 generations a second), and with Auto Reseed off it runs on.
+- **Recall semantics are the plugin's**: a changed Pattern reseeds; a changed
+  Rule alone carries the field on under the new rule (so a preset that keeps
+  the Pattern, every Over preset from the Over's default, doesn't reseed);
+  Density acts only on Soup and Gliders (and on audio patches).
+- **`keep` (no preset touches them):** Seed (which soup), Audio (the FFT
+  source picker), Audio Steps and Audio Seeds (they act only once Audio is
+  routed); the Over also Threshold (per clip, as the README says), Mix and
+  Arena's Opacity. Step and Reseed are momentary events, never carried; nor
+  is the About block.
+- **Against a running Arena:** `arena_presets.py harvest <worktree>` re-reads
+  the control list into `presets/arena-schema.json` (redo it when a control
+  changes); `check` and `shots` need Arena restarted on the new build,
+  because it reads the preset folder once, at startup.
+- **The install:** the constructor calls `installBundled` once per process,
+  only inside Arena or Avenue. It replaces only a preset it wrote and the user
+  hasn't edited, and never deletes one, so a renamed or dropped preset stays
+  on users' disks: keep the names stable. `STOATWORKS_ARENA_PRESETS=off` stops
+  it. `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored
+  by the kit's `sync.sh`: fix the master, never here.
+- In Arena 7.29 on macOS all twelve were listed, recalled exactly and drawn as
+  stills, never watched moving.
 
 ## Open design questions
 
