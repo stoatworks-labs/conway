@@ -80,6 +80,14 @@ public:
 		priming = on;
 	}
 
+	/// The harness's negative control for a draw with no time in it: with this
+	/// on, a frame with dt == 0 snaps every one-pole to its target -- a whole
+	/// release -- as the copied analyser did.
+	void SetSnapWithoutTimeForTest( bool on )
+	{
+		snapWithoutTimeForTest = on;
+	}
+
 private:
 	std::array< float, kBins > binLevel {};
 	std::array< float, kBins > binPrevious {};
@@ -98,6 +106,7 @@ private:
 	/// Update().
 	bool primed = false;
 	bool priming = true;
+	bool snapWithoutTimeForTest = false;
 
 	unsigned long long onsets = 0;
 };

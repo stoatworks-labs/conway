@@ -33,6 +33,7 @@
 #include "Clock.h"
 #include "Controls.h"
 #include "Conway.h"
+#include "Diag.h"
 #include "Hash.h"
 #include "Patterns.h"
 #include "Rules.h"
@@ -51,12 +52,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <set>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
@@ -124,9 +127,11 @@ void putChunk( Bytes& out, const char* type, const Bytes& data )
 }
 
 /// `rgba` is floats, row 0 at the BOTTOM (GL's order); the file is written top
-/// row first, which is the only place anything here flips. Premultiplied
-/// output is written as it is: a viewer shows the source over black.
-bool writePng( const std::string& path, int width, int height, const Floats& rgba )
+/// row first, which is the only place anything here flips. The picture is
+/// written over black, opaque: the Over's premultiplied output as it is, and
+/// the source's STRAIGHT output (how Resolume reads a source) multiplied by
+/// its alpha on the way, as the host does when it composites it.
+bool writePng( const std::string& path, int width, int height, const Floats& rgba, bool straight )
 {
 	Bytes raw;
 	raw.reserve( static_cast< size_t >( height ) * ( 1 + static_cast< size_t >( width ) * 4 ) );
@@ -136,10 +141,11 @@ bool writePng( const std::string& path, int width, int height, const Floats& rgb
 		for( int x = 0; x < width; ++x )
 			for( int c = 0; c < 4; ++c )
 			{
-				//Alpha written as 1: a premultiplied source over black is what
-				//Resolume's Add shows, and a viewer that honours alpha would
-				//otherwise show the dead cells as the page behind.
-				const float v = c == 3 ? 1.0f : rgba[ ( static_cast< size_t >( y ) * width + x ) * 4 + c ];
+				//Alpha written as 1: the picture over black, since a viewer that
+				//honours alpha would otherwise show the dead cells as the page
+				//behind.
+				const float* px = &rgba[ ( static_cast< size_t >( y ) * width + x ) * 4 ];
+				const float v   = c == 3 ? 1.0f : ( straight ? px[ c ] * px[ 3 ] : px[ c ] );
 				raw.push_back( static_cast< unsigned char >( std::lround( std::clamp( v, 0.0f, 1.0f ) * 255.0f ) ) );
 			}
 	}
@@ -387,22 +393,40 @@ GLuint makeTexture( int width, int height, const float* pixels, GLint format = G
 enum class AudioFeed
 {
 	Silence,
-	Pulses///< a bass-heavy spectrum with a hit every half second
+	Pulses,///< a bass-heavy spectrum with a hit every half second
+	Music  ///< the same hits, and between them every bin wobbling by up to 25%
+	       ///< frame to frame, as a mix does: small rises an onset detector must
+	       ///< hold its floor against
 };
+
+/// The spectrum at host time `seconds`, as the host writes it into the Audio
+/// buffer. A pure function of the time, so the same instant drawn twice reads
+/// the same spectrum.
+void spectrumAt( double seconds, AudioFeed feed, float* bins )
+{
+	const double beat  = std::fmod( std::max( seconds, 0.0 ), 0.5 );
+	const float strike = feed != AudioFeed::Silence ? static_cast< float >( 0.15 + 1.5 * std::exp( -beat / 0.06 ) ) : 0.0f;
+	const uint32_t tick = static_cast< uint32_t >( std::llround( std::max( seconds, 0.0 ) * 1000.0 ) );
+	for( int bin = 0; bin < audio::kBins; ++bin )
+	{
+		const float across = static_cast< float >( bin ) / static_cast< float >( audio::kBins - 1 );
+		const float shape  = 0.7f * ( 1.0f - across ) * ( 1.0f - across ) + 0.2f * ( 0.5f + 0.5f * std::sin( 25.0f * across ) );
+		const float wobble = feed == AudioFeed::Music
+		                         ? static_cast< float >( 0.75 + 0.5 * hash01( tick * 64u + static_cast< uint32_t >( bin ), 29 ) )
+		                         : 1.0f;
+		bins[ bin ] = shape * strike * wobble;
+	}
+}
 
 void feedAudio( ConwayPlugin& plugin, double seconds, AudioFeed feed )
 {
 	const int host = plugin.HostIndexOf( PT_AUDIO );
 	if( host < 0 )
 		return;
-	const double beat  = std::fmod( std::max( seconds, 0.0 ), 0.5 );
-	const float strike = feed == AudioFeed::Pulses ? static_cast< float >( 0.15 + 1.5 * std::exp( -beat / 0.06 ) ) : 0.0f;
+	float bins[ audio::kBins ];
+	spectrumAt( seconds, feed, bins );
 	for( int bin = 0; bin < audio::kBins; ++bin )
-	{
-		const float across = static_cast< float >( bin ) / static_cast< float >( audio::kBins - 1 );
-		const float shape  = 0.7f * ( 1.0f - across ) * ( 1.0f - across ) + 0.2f * ( 0.5f + 0.5f * std::sin( 25.0f * across ) );
-		plugin.SetParamElementValue( static_cast< unsigned int >( host ), static_cast< unsigned int >( bin ), shape * strike );
-	}
+		plugin.SetParamElementValue( static_cast< unsigned int >( host ), static_cast< unsigned int >( bin ), bins[ bin ] );
 }
 
 //---------------------------------------------------------------------------
@@ -419,6 +443,10 @@ struct Rig
 	/// The host's clock unit: 1 sends seconds, 1000 milliseconds.
 	double hostUnit = 1.0;
 	AudioFeed feed  = AudioFeed::Silence;
+	/// Draws per instant. Resolume draws each instant two or more times
+	/// (output, preview, thumbnails), SetTime repeating the same time; the
+	/// last draw is the one read back.
+	int repeat = 1;
 
 	ProcessOpenGLStruct process    = {};
 	FFGLTextureStruct inputStruct  = {};
@@ -520,15 +548,24 @@ struct Rig
 			plugin.SetTime( seconds * hostUnit );
 			feedAudio( plugin, seconds, feed );
 			++frame;
-			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-			glViewport( 0, 0, width, height );
-			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-			glClear( GL_COLOR_BUFFER_BIT );
-			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
-			{
-				std::fprintf( stderr, "ProcessOpenGL failed\n" );
-				return false;
-			}
+			for( int draw = 0; draw < std::max( repeat, 1 ); ++draw )
+				if( !Draw() )
+					return false;
+		}
+		return true;
+	}
+
+	/// One more draw at the host time last set: the same instant again.
+	bool Draw()
+	{
+		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+		glViewport( 0, 0, width, height );
+		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+		glClear( GL_COLOR_BUFFER_BIT );
+		if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+		{
+			std::fprintf( stderr, "ProcessOpenGL failed\n" );
+			return false;
 		}
 		return true;
 	}
@@ -845,10 +882,20 @@ bool applySetting( ConwayPlugin& plugin, const std::string& assignment, std::str
 	}
 	const std::string name  = assignment.substr( 0, equals );
 	const std::string value = assignment.substr( equals + 1 );
+	//A number, all of it: "Palette=Ice" once set Palette to 0 without a word.
+	//An option takes its index, in the order --list and the README give.
+	char* end            = nullptr;
+	const float number   = std::strtof( value.c_str(), &end );
+	const bool isNumeric = !value.empty() && end != nullptr && *end == '\0';
 	for( const NamedParameter& parameter : listParameters( plugin ) )
 		if( parameter.name == name )
 		{
-			plugin.SetFloatParameter( parameter.index, std::strtof( value.c_str(), nullptr ) );
+			if( !isNumeric )
+			{
+				error = "'" + value + "' is not a number for '" + name + "' (an option takes its index, from 0)";
+				return false;
+			}
+			plugin.SetFloatParameter( parameter.index, number );
 			return true;
 		}
 	error = "no parameter called '" + name + "'";
@@ -900,14 +947,14 @@ bool bindScript( ConwayPlugin& plugin, const std::string& path, std::map< unsign
 /// or, with `count` 0, until the reader hangs up (so that mode only ever ends
 /// with exit 1; use a count for a take that can end cleanly).
 int runPipe( bool effect, int width, int height, double fps, const std::string& scriptPath, int count, bool readStdin,
-             bool beat, const std::vector< std::string >& settings )
+             AudioFeed feed, int repeat, const std::vector< std::string >& settings )
 {
 	Rig rig( effect );
 	rig.fps = fps;
 	if( !rig.Init( width, height ) )
 		return 1;
-	if( beat )
-		rig.feed = AudioFeed::Pulses;
+	rig.feed   = feed;
+	rig.repeat = repeat;
 	for( const std::string& setting : settings )
 	{
 		std::string error;
@@ -969,8 +1016,12 @@ int runPipe( bool effect, int width, int height, double fps, const std::string& 
 		for( int y = 0; y < height; ++y )
 			for( int x = 0; x < width * 4; ++x )
 			{
-				//The source is premultiplied: written over black, alpha opaque.
-				const float v = ( !effect && x % 4 == 3 ) ? 1.0f : out[ static_cast< size_t >( height - 1 - y ) * width * 4 + x ];
+				//Over black, alpha opaque. The source writes STRAIGHT alpha, which
+				//is how Resolume reads a source, so its colour is multiplied by its
+				//alpha here as the host's compositing would; the Over writes
+				//premultiplied and goes out as it is.
+				const float* px = &out[ static_cast< size_t >( height - 1 - y ) * width * 4 + ( x / 4 ) * 4 ];
+				const float v   = effect ? px[ x % 4 ] : ( x % 4 == 3 ? 1.0f : px[ x % 4 ] * px[ 3 ] );
 				bytes[ static_cast< size_t >( y ) * width * 4 + x ] = static_cast< unsigned char >( std::lround( std::clamp( v, 0.0f, 1.0f ) * 255.0f ) );
 			}
 		size_t written = 0;
@@ -1068,6 +1119,9 @@ struct Perturb
 	bool primeOff           = false;///< --prime: the analyser unprimed
 	bool resizeClears       = false;///< --resize: the state cleared on a resize
 	bool cuesRamp           = false;///< --cues: every control ramps between keys
+	bool followerSnap       = false;///< --follower: the analyser snaps on a frame with no time in it
+	bool redrawCounted      = false;///< --redraw: every draw counts, and the analyser snaps with no time
+	bool alphaTwice         = false;///< --alpha: the source premultiplied out, the Over's clip alpha read twice
 };
 
 using CheckFn = int ( * )( const Perturb& );
@@ -1881,7 +1935,8 @@ int runClock( const Perturb& perturb )
 //===========================================================================
 int runCoverage( const Perturb& perturb )
 {
-	std::printf( "\n=== coverage: each pixel is the live area it covers (Mono, no trail, no crossfade)\n" );
+	std::printf( "\n=== coverage: each pixel is the live area it covers (Mono, no trail, no crossfade): its alpha, and its "
+	             "colour as Resolume shows a straight-alpha source over black\n" );
 	for( const Raster& raster : kRasters )
 	{
 		struct Case
@@ -1927,9 +1982,12 @@ int runCoverage( const Perturb& perturb )
 							lit += wx * wy;
 						}
 					const double expect = lit / ( sx * sy );
+					//The source writes straight alpha (Resolume reads it so): over
+					//black a pixel shows its colour times its alpha.
+					const float* o = &out[ ( static_cast< size_t >( y ) * raster.w + x ) * 4 ];
 					for( int ch = 0; ch < 4; ++ch )
 					{
-						const double got = out[ ( static_cast< size_t >( y ) * raster.w + x ) * 4 + ch ];
+						const double got = ch == 3 ? o[ 3 ] : static_cast< double >( o[ ch ] ) * o[ 3 ];
 						worst            = std::max( worst, std::fabs( got - expect ) );
 						exact += got == static_cast< float >( expect );
 						++total;
@@ -2215,85 +2273,638 @@ int runNames( const Perturb& )
 }
 
 //===========================================================================
-// --state: the GL state the host hands over is the state it gets back.
+// --follower (no GL): a frame with no time in it moves nothing.
 //===========================================================================
-int runState( const Perturb& )
+int runFollower( const Perturb& perturb )
 {
-	std::printf( "\n=== state: the GL state the host hands over is the state it gets back\n" );
+	std::printf( "\n=== follower: the onset detector fed the same spectrum again with no time passed (a repeat draw) moves "
+	             "nothing\n" );
+	struct Run
+	{
+		std::vector< uint8_t > fired;
+		std::vector< float > level, kick;
+		unsigned long long onsets = 0;
+	};
+	auto run = [ & ]( int extra ) {
+		audio::Analyser analyser;
+		analyser.SetSnapWithoutTimeForTest( perturb.followerSnap );
+		const audio::Settings settings;
+		Run out;
+		float bins[ audio::kBins ];
+		for( int f = 0; f < 600; ++f )
+		{
+			spectrumAt( f / 60.0, AudioFeed::Music, bins );
+			//The plugin's first frame has no time in it either.
+			analyser.Update( bins, audio::kBins, f == 0 ? 0.0f : 1.0f / 60.0f, settings );
+			out.fired.push_back( analyser.Fired() ? 1 : 0 );
+			for( int r = 0; r < extra; ++r )
+				analyser.Update( bins, audio::kBins, 0.0f, settings );
+			out.level.push_back( analyser.Level() );
+			out.kick.push_back( analyser.Kick() );
+		}
+		out.onsets = analyser.Onsets();
+		return out;
+	};
+	const Run once = run( 0 ), thrice = run( 2 );
+	int firedDiffer = 0, moved = 0;
+	for( size_t f = 0; f < once.fired.size(); ++f )
+	{
+		firedDiffer += once.fired[ f ] != thrice.fired[ f ];
+		moved += once.level[ f ] != thrice.level[ f ] || once.kick[ f ] != thrice.kick[ f ];
+	}
+	Check( once.onsets == thrice.onsets && firedDiffer == 0 && moved == 0 && once.onsets >= 10,
+	       fmt( "600 frames of music: %llu onsets fed once, %llu with every frame fed twice more at dt 0; %d frames fire "
+	            "differently, %d end on a different level or kick",
+	            once.onsets, thrice.onsets, firedDiffer, moved ) );
+	return Verdict();
+}
+
+//===========================================================================
+// --redraw: Resolume draws each instant two or more times.
+//===========================================================================
+int runRedraw( const Perturb& perturb )
+{
+	std::printf( "\n=== redraw: each instant drawn three times (output, preview, thumbnail; SetTime repeating the time) is "
+	             "the instant drawn once\n" );
+	auto guard = [ & ]( Rig& rig ) {
+		rig.plugin.SetRepeatGuardForTest( !perturb.redrawCounted );
+		rig.plugin.SetSnapWithoutTimeForTest( perturb.redrawCounted );
+	};
 	for( bool effect : { false, true } )
 	{
-		Rig rig( effect );
-		if( !rig.Init( 320, 180 ) )
-			return 1;
-		GLuint hostArray = 0, hostBuffer = 0;
-		glGenVertexArrays( 1, &hostArray );
-		glGenBuffers( 1, &hostBuffer );
-		int problems = 0;
-		std::string what;
-		for( int frame = 0; frame < 3; ++frame )
+		for( const Raster& raster : kRasters )
 		{
-			glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
-			glViewport( 7, 5, 300, 170 );
-			glBindVertexArray( hostArray );
-			glBindBuffer( GL_ARRAY_BUFFER, hostBuffer );
-			glEnable( GL_BLEND );
-			glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO );
-			glClearColor( 0.2f, 0.3f, 0.4f, 0.5f );
-			glEnable( GL_SCISSOR_TEST );
-			glScissor( 0, 0, 320, 180 );
-			glActiveTexture( GL_TEXTURE0 );
-			glUseProgram( 0 );
-			rig.plugin.SetTime( frame / 60.0 );
-			if( rig.plugin.ProcessOpenGL( &rig.process ) != FF_SUCCESS )
-				return 1;
-			GLint viewport[ 4 ] = {}, array = 0, buffer = 0, program = 0, unit = 0, fbo = 0, src = 0, dst = 0;
-			GLfloat clear[ 4 ]   = {};
-			GLboolean mask[ 4 ]  = {};
-			glGetIntegerv( GL_VIEWPORT, viewport );
-			glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &array );
-			glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &buffer );
-			glGetIntegerv( GL_CURRENT_PROGRAM, &program );
-			glGetIntegerv( GL_ACTIVE_TEXTURE, &unit );
-			glGetIntegerv( GL_FRAMEBUFFER_BINDING, &fbo );
-			glGetIntegerv( GL_BLEND_SRC_RGB, &src );
-			glGetIntegerv( GL_BLEND_DST_RGB, &dst );
-			glGetFloatv( GL_COLOR_CLEAR_VALUE, clear );
-			glGetBooleanv( GL_COLOR_WRITEMASK, mask );
-			auto expect = [ & ]( bool ok, const char* name ) {
-				if( !ok )
-				{
-					++problems;
-					what += std::string( " " ) + name;
-				}
+			//Resolume's shape: milliseconds, a clock far from zero, music in
+			//the Audio buffer, Life stepping and seeding on its onsets as well
+			//as on its own clock.
+			auto setup = [ & ]( Rig& rig, int repeat ) {
+				if( !rig.Init( raster.w, raster.h ) )
+					return false;
+				rig.plugin.SetClockScaleForTest( 0.001 );
+				rig.hostUnit    = 1000.0;
+				rig.clockOffset = 88113.55;
+				rig.feed        = AudioFeed::Music;
+				rig.repeat      = repeat;
+				rig.Set( PT_AUDIO_STEPS, 2.0f );
+				rig.Set( PT_AUDIO_SEEDS, 0.3f );
+				guard( rig );
+				return true;
 			};
-			expect( viewport[ 0 ] == 7 && viewport[ 1 ] == 5 && viewport[ 2 ] == 300 && viewport[ 3 ] == 170, "viewport" );
-			expect( array == static_cast< GLint >( hostArray ), "vertex-array" );
-			expect( buffer == static_cast< GLint >( hostBuffer ), "array-buffer" );
-			expect( program == 0, "program" );
-			expect( unit == GL_TEXTURE0, "active-unit" );
-			expect( fbo == static_cast< GLint >( rig.outputFBO ), "framebuffer" );
-			expect( glIsEnabled( GL_BLEND ) && src == GL_SRC_ALPHA && dst == GL_ONE_MINUS_SRC_ALPHA, "blend" );
-			expect( glIsEnabled( GL_SCISSOR_TEST ), "scissor" );
-			expect( clear[ 0 ] == 0.2f && clear[ 1 ] == 0.3f && clear[ 2 ] == 0.4f && clear[ 3 ] == 0.5f, "clear-colour" );
-			expect( mask[ 0 ] && mask[ 1 ] && mask[ 2 ] && mask[ 3 ], "colour-mask" );
-			for( int u = 0; u < 10; ++u )
-			{
-				GLint bound = 0;
-				glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
-				glGetIntegerv( GL_TEXTURE_BINDING_2D, &bound );
-				expect( bound == 0, "texture-unit" );
-			}
-			glActiveTexture( GL_TEXTURE0 );
+			Rig once( effect ), thrice( effect );
+			if( !setup( once, 1 ) || !setup( thrice, 3 ) || !once.Render( 240 ) || !thrice.Render( 240 ) )
+				return 1;
+			const Cells a = once.State(), b = thrice.State();
+			int cells = 0;
+			for( size_t i = 0; i < a.size() && a.size() == b.size(); ++i )
+				cells += a[ i ] != b[ i ];
+			const Floats pa = once.Output(), pb = thrice.Output();
+			size_t floats = 0;
+			for( size_t i = 0; i < pa.size(); ++i )
+				floats += pa[ i ] != pb[ i ];
+			Check( once.plugin.Onsets() == thrice.plugin.Onsets()
+			           && once.plugin.TotalGenerations() == thrice.plugin.TotalGenerations() && a.size() == b.size()
+			           && cells == 0 && floats == 0 && once.plugin.Onsets() >= 3,
+			       fmt( "%s %dx%d  240 frames of music: %llu onsets and %llu generations drawn once, %llu and %llu drawn "
+			            "three times; %d cells and %zu of %zu output floats differ",
+			            effect ? "Over  " : "source", raster.w, raster.h, once.plugin.Onsets(),
+			            static_cast< unsigned long long >( once.plugin.TotalGenerations() ), thrice.plugin.Onsets(),
+			            static_cast< unsigned long long >( thrice.plugin.TotalGenerations() ), cells, floats, pa.size() ) );
 		}
-		glDisable( GL_SCISSOR_TEST );
-		glDisable( GL_BLEND );
+		{
+			//Before the host's unit is known the frame runs on the wall clock,
+			//which moves between two draws of one instant. Speed 500: 40 ms of
+			//wall clock would be 20 generations.
+			Rig rig( effect );
+			if( !rig.Init( 320, 180, nullptr, false ) )
+				return 1;
+			guard( rig );
+			rig.hostUnit    = 1000.0;
+			rig.clockOffset = 88113.55;
+			rig.Set( PT_SPEED, 1.0f );
+			rig.Set( PT_AUTO_RESEED, 0.0f );
+			rig.Render( 1 );
+			const uint64_t before = rig.plugin.TotalGenerations();
+			std::this_thread::sleep_for( std::chrono::milliseconds( 40 ) );
+			rig.Draw();
+			const uint64_t ran   = rig.plugin.TotalGenerations() - before;
+			const bool undecided = rig.plugin.ClockScale() == 0.0;
+			Check( undecided && ran == 0,
+			       fmt( "%s  the unit still undecided (%s), the same instant drawn again 40 ms later at Speed 500: %llu "
+			            "generations (0)",
+			            effect ? "Over  " : "source", undecided ? "yes" : "NO", static_cast< unsigned long long >( ran ) ) );
+		}
+		{
+			//A clock that has stopped is not a repeat for ever: past eight
+			//draws of one instant, every draw counts again.
+			Rig rig( effect );
+			if( !rig.Init( 320, 180 ) )
+				return 1;
+			guard( rig );
+			manual( rig );
+			rig.plugin.SetGridForTest( 64, 36 );
+			rig.Render( 1 );
+			const uint64_t before = rig.plugin.TotalGenerations();
+			for( int d = 0; d < 11; ++d )
+				rig.Draw();
+			rig.Set( PT_STEP, 1.0f );
+			rig.Draw();
+			rig.Set( PT_STEP, 0.0f );
+			rig.Draw();
+			const uint64_t ran = rig.plugin.TotalGenerations() - before;
+			Check( ran == 1, fmt( "%s  a stopped clock, 13 more draws of one instant: a Step press on the 12th runs %llu "
+			                      "generation (1)",
+			                      effect ? "Over  " : "source", static_cast< unsigned long long >( ran ) ) );
+		}
+	}
+	return Verdict();
+}
+
+//===========================================================================
+// --alpha: Resolume reads a SOURCE's output as straight alpha, and hands an
+// EFFECT premultiplied pictures and takes premultiplied ones back.
+//===========================================================================
+int runAlpha( const Perturb& perturb )
+{
+	std::printf( "\n=== alpha: the source writes straight alpha (an antialiased edge or a trail keeps its cell's colour; no "
+	             "colour where nothing is); the Over reads its clip premultiplied and writes premultiplied\n" );
+	for( const Raster& raster : kRasters )
+	{
+		//The source. Cells 8.57 px tall with a wide gap, so every pixel
+		//covers at most one lit square, partly: rims at every fractional edge.
+		//Mono: a live cell is white, a trail grey at exp( -since / Trail ).
+		const int rows  = raster.h * 2 / 17;
+		const Grid grid = GridFor( rows, raster.w, raster.h );
+		Cells cells( static_cast< size_t >( grid.cols ) * grid.rows, 0u );
+		for( int y = 0; y < grid.rows; ++y )
+			for( int x = 0; x < grid.cols; ++x )
+			{
+				const double h = hash01( static_cast< uint32_t >( y * grid.cols + x ), 41 );
+				cells[ static_cast< size_t >( y ) * grid.cols + x ] = h < 0.4 ? 1u : ( h < 0.7 ? 2u << 16 : 0u );
+			}
+		Rig rig;
+		rig.plugin.SetAlphaTwiceForTest( perturb.alphaTwice );
+		if( !loadRig( rig, raster, grid.cols, grid.rows, cells ) )
+			return 1;
+		const double trail = 3.0;
+		rig.Set( PT_PALETTE, static_cast< float >( Palette::Mono ) );
+		rig.Set( PT_TRAIL, ParamFromTrail( trail ) );
+		rig.Set( PT_GAP, 0.6f );
+		rig.Render( 1 );
+		const Cells state = rig.State();
+		const Floats out  = rig.Output();
+		const double sx = static_cast< double >( grid.cols ) / raster.w, sy = static_cast< double >( grid.rows ) / raster.h;
+		const double inset = 0.5 * GapFromParam( 0.6f );
+		const double effectiveTrail = TrailFromParam( ParamFromTrail( trail ) );
+		int rims = 0, trails = 0, wrong = 0, coloured = 0;
+		for( int y = 0; y < raster.h; ++y )
+			for( int x = 0; x < raster.w; ++x )
+			{
+				const double lx = x * sx, hx = ( x + 1 ) * sx, ly = y * sy, hy = ( y + 1 ) * sy;
+				double premul[ 4 ] = { 0.0, 0.0, 0.0, 0.0 };
+				double liveArea    = 0.0;
+				bool trailed       = false;
+				for( int cy = static_cast< int >( std::floor( ly ) ); cy < std::min( grid.rows, static_cast< int >( std::ceil( hy ) ) ); ++cy )
+					for( int cx = static_cast< int >( std::floor( lx ) ); cx < std::min( grid.cols, static_cast< int >( std::ceil( hx ) ) ); ++cx )
+					{
+						const uint32_t s = state[ static_cast< size_t >( cy ) * grid.cols + cx ];
+						const double wx  = std::max( 0.0, std::min( hx, cx + 1 - inset ) - std::max( lx, cx + inset ) );
+						const double wy  = std::max( 0.0, std::min( hy, cy + 1 - inset ) - std::max( ly, cy + inset ) );
+						const double area = wx * wy / ( sx * sy );
+						if( area <= 0.0 )
+							continue;
+						double colour = 0.0, a = 0.0;
+						if( alive( s ) )
+						{
+							colour = 1.0;
+							a      = 1.0;
+							liveArea += area;
+						}
+						else if( ( s >> 16 ) != 0u )
+						{
+							a       = std::exp( -static_cast< double >( s >> 16 ) / effectiveTrail );
+							colour  = 0.5 * a;
+							trailed = true;
+						}
+						for( int ch = 0; ch < 3; ++ch )
+							premul[ ch ] += area * colour;
+						premul[ 3 ] += area * a;
+					}
+				const float* o = &out[ ( static_cast< size_t >( y ) * raster.w + x ) * 4 ];
+				if( premul[ 3 ] <= 0.0 )
+				{
+					coloured += o[ 0 ] != 0.0f || o[ 1 ] != 0.0f || o[ 2 ] != 0.0f || o[ 3 ] != 0.0f;
+					continue;
+				}
+				if( premul[ 3 ] < 1e-4 )
+					continue;//too faint to call a colour on
+				rims += liveArea > 0.0 && liveArea < 1.0 - 1e-6;
+				trails += trailed;
+				//The alpha to --coverage's float-edge bounds (1e-4 at most here);
+				//the colour is the point, and it is exact: one cell per pixel.
+				bool ok = std::fabs( o[ 3 ] - premul[ 3 ] ) <= 1e-3;
+				for( int ch = 0; ch < 3; ++ch )
+					ok = ok && std::fabs( o[ ch ] - premul[ ch ] / premul[ 3 ] ) <= 1e-4;
+				wrong += !ok;
+			}
+		Check( wrong == 0 && coloured == 0 && rims > 100 && trails > 100,
+		       fmt( "source %dx%d  %d rim pixels and %d trail pixels: %d not their cell's own colour, straight (white, "
+		            "grey); %d transparent pixels carrying colour",
+		            raster.w, raster.h, rims, trails, wrong, coloured ) );
+
+		//The Over: three thirds, premultiplied as Resolume hands an effect its
+		//input -- white at alpha 0.5 (0.5, 0.5, 0.5, 0.5), grey 0.5 opaque
+		//(0.5, 0.5, 0.5, 1), clear. Both lit thirds are the same brightness
+		//times coverage, so at Threshold 0.4 both are alive; the clear one is
+		//not.
+		const int w = raster.w, h = raster.h;
+		Floats card( static_cast< size_t >( w ) * h * 4, 0.0f );
+		auto third = [ & ]( int px ) { return std::min( 2, px * 3 / w ); };
+		for( int y = 0; y < h; ++y )
+			for( int x = 0; x < w; ++x )
+			{
+				float* c         = &card[ ( static_cast< size_t >( y ) * w + x ) * 4 ];
+				const int region = third( x );
+				if( region < 2 )
+				{
+					c[ 0 ] = c[ 1 ] = c[ 2 ] = 0.5f;
+					c[ 3 ]                   = region == 0 ? 0.5f : 1.0f;
+				}
+			}
+		Rig over( true );
+		over.plugin.SetAlphaTwiceForTest( perturb.alphaTwice );
+		if( !over.Init( w, h, &card ) )
+			return 1;
+		manual( over );
+		const Grid overGrid = GridFor( 45, w, h );
+		over.plugin.SetGridForTest( overGrid.cols, overGrid.rows );
+		over.Set( PT_THRESHOLD, 0.4f );
+		over.Render( 1 );//the first frame seeds from the clip
+		const Cells seeded = over.State();
+		int alive3[ 3 ] = { 0, 0, 0 }, total3[ 3 ] = { 0, 0, 0 };
+		for( int cy = 0; cy < overGrid.rows; ++cy )
+			for( int cx = 0; cx < overGrid.cols; ++cx )
+			{
+				const int px     = ( ( 2 * cx + 1 ) * w ) / ( 2 * overGrid.cols );
+				const int region = third( px );
+				++total3[ region ];
+				alive3[ region ] += alive( seeded[ static_cast< size_t >( cy ) * overGrid.cols + cx ] );
+			}
+		over.Set( PT_MIX, 0.5f );
+		over.Render( 1 );
+		const Floats mixed = over.Output();
+		int invalid = 0;
+		for( size_t i = 0; i < mixed.size(); i += 4 )
+			for( int ch = 0; ch < 3; ++ch )
+				invalid += mixed[ i + ch ] > mixed[ i + 3 ] + 1e-6f;
+		Check( alive3[ 0 ] == total3[ 0 ] && alive3[ 1 ] == total3[ 1 ] && alive3[ 2 ] == 0 && invalid == 0,
+		       fmt( "Over   %dx%d  Threshold 0.4: white at alpha 0.5 seeds %d of %d cells, opaque grey 0.5 %d of %d, clear "
+		            "%d of %d; at Mix 0.5, %d output channels over their alpha",
+		            w, h, alive3[ 0 ], total3[ 0 ], alive3[ 1 ], total3[ 1 ], alive3[ 2 ], total3[ 2 ], invalid ) );
+	}
+	return Verdict();
+}
+
+//===========================================================================
+// --diag: the constructor is quick and touches no disk; InitGL logs.
+//===========================================================================
+int runDiag( const Perturb& )
+{
+	std::printf( "\n=== diag: the first constructor takes microseconds and touches no disk; InitGL writes the log, under a "
+	             "folder with a quote in its name too\n" );
+	namespace fs = std::filesystem;
+	const fs::path base = fs::temp_directory_path() / fmt( "cwtest-diag-%d", static_cast< int >( getpid() ) );
+	const fs::path folder = base / "O'Brien's logs" / "conway";
+	std::error_code ignored;
+	fs::remove_all( base, ignored );
+	setenv( "CONWAY_LOG_DIR", folder.c_str(), 1 );
+
+	using clock = std::chrono::steady_clock;
+	const auto t0       = clock::now();
+	ConwayPlugin* first = new ConwayPlugin( false );
+	const auto t1       = clock::now();
+	ConwayPlugin* other = new ConwayPlugin( true );
+	const auto t2       = clock::now();
+	const double us1    = std::chrono::duration< double, std::micro >( t1 - t0 ).count();
+	const double us2    = std::chrono::duration< double, std::micro >( t2 - t1 ).count();
+	const bool untouched = !fs::exists( base );
+	Check( us1 < 1000.0 && us2 < 1000.0 && untouched,
+	       fmt( "the first constructor took %.0f us and the Over's %.0f us (bound 1 ms); the log folder %s by them", us1, us2,
+	            untouched ? "untouched" : "CREATED" ) );
+
+	FFGLViewportStruct viewport = {};
+	viewport.width              = 64;
+	viewport.height             = 36;
+	const bool init             = first->InitGL( &viewport ) == FF_SUCCESS;
+	std::string text;
+	{
+		std::ifstream log( diag::logPath() );
+		std::stringstream all;
+		all << log.rdbuf();
+		text = all.str();
+	}
+	const bool logged = diag::logPath().rfind( folder.string(), 0 ) == 0 && text.find( "initialised (source)" ) != std::string::npos;
+	first->DeInitGL();
+	delete first;
+	delete other;
+	unsetenv( "CONWAY_LOG_DIR" );
+	fs::remove_all( base, ignored );
+	Check( init && logged, fmt( "InitGL %s, and the log %s under \"%s\"", init ? "succeeded" : "FAILED",
+	                            logged ? "was written" : "was NOT written", folder.c_str() ) );
+	return Verdict();
+}
+
+//===========================================================================
+// --state: the GL state a host hands over is the state it gets back.
+//===========================================================================
+
+/// Everything of the host's a plugin might touch.
+struct GLSnapshot
+{
+	static constexpr int kUnits = 10;
+	GLint viewport[ 4 ] = {}, scissorBox[ 4 ] = {};
+	GLfloat clear[ 4 ]  = {};
+	GLboolean blend = 0, scissor = 0, depth = 0, cull = 0, pointSize = 0, mask[ 4 ] = {};
+	GLint blendSrcRGB = 0, blendDstRGB = 0, blendSrcA = 0, blendDstA = 0, blendEqRGB = 0, blendEqA = 0;
+	GLint program = 0, vertexArray = 0, arrayBuffer = 0, unpackBuffer = 0, drawFBO = 0, readFBO = 0;
+	GLint unpackAlign = 0, packAlign = 0, activeUnit = 0;
+	GLint textures[ kUnits ] = {};
+
+	static GLSnapshot Take()
+	{
+		GLSnapshot s;
+		glGetIntegerv( GL_VIEWPORT, s.viewport );
+		glGetIntegerv( GL_SCISSOR_BOX, s.scissorBox );
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, s.clear );
+		s.blend     = glIsEnabled( GL_BLEND );
+		s.scissor   = glIsEnabled( GL_SCISSOR_TEST );
+		s.depth     = glIsEnabled( GL_DEPTH_TEST );
+		s.cull      = glIsEnabled( GL_CULL_FACE );
+		s.pointSize = glIsEnabled( GL_PROGRAM_POINT_SIZE );
+		glGetBooleanv( GL_COLOR_WRITEMASK, s.mask );
+		glGetIntegerv( GL_BLEND_SRC_RGB, &s.blendSrcRGB );
+		glGetIntegerv( GL_BLEND_DST_RGB, &s.blendDstRGB );
+		glGetIntegerv( GL_BLEND_SRC_ALPHA, &s.blendSrcA );
+		glGetIntegerv( GL_BLEND_DST_ALPHA, &s.blendDstA );
+		glGetIntegerv( GL_BLEND_EQUATION_RGB, &s.blendEqRGB );
+		glGetIntegerv( GL_BLEND_EQUATION_ALPHA, &s.blendEqA );
+		glGetIntegerv( GL_CURRENT_PROGRAM, &s.program );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &s.vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &s.arrayBuffer );
+		glGetIntegerv( GL_PIXEL_UNPACK_BUFFER_BINDING, &s.unpackBuffer );
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &s.drawFBO );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &s.readFBO );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &s.unpackAlign );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &s.packAlign );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &s.activeUnit );
+		for( int u = 0; u < kUnits; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &s.textures[ u ] );
+		}
+		glActiveTexture( static_cast< GLenum >( s.activeUnit ) );
+		return s;
+	}
+
+	/// What differs from `before`, by name, into `out`.
+	void Differences( const GLSnapshot& b, const std::string& call, std::set< std::string >& out ) const
+	{
+		auto expect = [ & ]( bool same, const std::string& name ) {
+			if( !same )
+				out.insert( call + ":" + name );
+		};
+		expect( std::equal( viewport, viewport + 4, b.viewport ), "viewport" );
+		expect( std::equal( scissorBox, scissorBox + 4, b.scissorBox ), "scissor-box" );
+		expect( std::equal( clear, clear + 4, b.clear ), "clear-colour" );
+		expect( blend == b.blend && blendSrcRGB == b.blendSrcRGB && blendDstRGB == b.blendDstRGB && blendSrcA == b.blendSrcA
+		            && blendDstA == b.blendDstA && blendEqRGB == b.blendEqRGB && blendEqA == b.blendEqA,
+		        "blend" );
+		expect( scissor == b.scissor, "scissor" );
+		expect( depth == b.depth && cull == b.cull, "depth/cull" );
+		expect( pointSize == b.pointSize, "point-size" );
+		expect( std::equal( mask, mask + 4, b.mask ), "colour-mask" );
+		expect( program == b.program, "program" );
+		expect( vertexArray == b.vertexArray, "vertex-array" );
+		expect( arrayBuffer == b.arrayBuffer, "array-buffer" );
+		expect( unpackBuffer == b.unpackBuffer, "unpack-buffer" );
+		expect( drawFBO == b.drawFBO, "draw-framebuffer" );
+		expect( readFBO == b.readFBO, "read-framebuffer" );
+		expect( unpackAlign == b.unpackAlign && packAlign == b.packAlign, "pixel-alignment" );
+		expect( activeUnit == b.activeUnit, "active-unit" );
+		for( int u = 0; u < kUnits; ++u )
+			expect( textures[ u ] == b.textures[ u ], fmt( "unit-%d", u ) );
+	}
+};
+
+/// A host with its own of everything bound, none of it the defaults: its own
+/// program, vertex array, array buffer and unpack buffer, a texture on each of
+/// ten units with unit 5 active, separate draw and read framebuffers, odd
+/// pixel alignments, blending on with a non-default equation, a scissor box,
+/// depth test and culling on.
+struct HostDirt
+{
+	GLuint vertexArray = 0, arrayBuffer = 0, unpackBuffer = 0, program = 0;
+	GLuint drawFBO = 0, readFBO = 0, drawTexture = 0, readTexture = 0;
+	GLuint textures[ GLSnapshot::kUnits ] = {};
+
+	HostDirt()
+	{
+		glGenVertexArrays( 1, &vertexArray );
+		glGenBuffers( 1, &arrayBuffer );
+		glGenBuffers( 1, &unpackBuffer );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, unpackBuffer );
+		glBufferData( GL_PIXEL_UNPACK_BUFFER, 16, nullptr, GL_STREAM_DRAW );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+		glGenTextures( GLSnapshot::kUnits, textures );
+		for( GLuint texture : textures )
+		{
+			glBindTexture( GL_TEXTURE_2D, texture );
+			glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr );
+		}
+		for( GLuint* fbo : { &drawFBO, &readFBO } )
+		{
+			GLuint& texture = fbo == &drawFBO ? drawTexture : readTexture;
+			glGenTextures( 1, &texture );
+			glBindTexture( GL_TEXTURE_2D, texture );
+			glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr );
+			glGenFramebuffers( 1, fbo );
+			glBindFramebuffer( GL_FRAMEBUFFER, *fbo );
+			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0 );
+		}
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+		glBindTexture( GL_TEXTURE_2D, 0 );
+		const char* vs = "#version 410 core\nlayout( location = 0 ) in vec4 p;\nvoid main() { gl_Position = p; }\n";
+		const char* fs = "#version 410 core\nout vec4 c;\nvoid main() { c = vec4( 1.0 ); }\n";
+		program = glCreateProgram();
+		for( auto stage : { std::make_pair( GL_VERTEX_SHADER, vs ), std::make_pair( GL_FRAGMENT_SHADER, fs ) } )
+		{
+			const GLuint shader = glCreateShader( stage.first );
+			glShaderSource( shader, 1, &stage.second, nullptr );
+			glCompileShader( shader );
+			glAttachShader( program, shader );
+			glDeleteShader( shader );
+		}
+		glLinkProgram( program );
+	}
+	~HostDirt()
+	{
+		Clean();
+		glDeleteProgram( program );
+		glDeleteVertexArrays( 1, &vertexArray );
+		glDeleteBuffers( 1, &arrayBuffer );
+		glDeleteBuffers( 1, &unpackBuffer );
+		glDeleteTextures( GLSnapshot::kUnits, textures );
+		glDeleteFramebuffers( 1, &drawFBO );
+		glDeleteFramebuffers( 1, &readFBO );
+		glDeleteTextures( 1, &drawTexture );
+		glDeleteTextures( 1, &readTexture );
+	}
+	HostDirt( const HostDirt& ) = delete;
+	HostDirt& operator=( const HostDirt& ) = delete;
+
+	/// The host's state, drawing into `draw` with this viewport.
+	void Apply( GLuint draw, const GLint* view ) const
+	{
+		for( int u = 0; u < GLSnapshot::kUnits; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, textures[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE5 );
+		glUseProgram( program );
+		glBindVertexArray( vertexArray );
+		glBindBuffer( GL_ARRAY_BUFFER, arrayBuffer );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, unpackBuffer );
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, draw );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, readFBO );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 8 );
+		glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+		glViewport( view[ 0 ], view[ 1 ], view[ 2 ], view[ 3 ] );
+		glScissor( 3, 4, 200, 100 );
+		glEnable( GL_SCISSOR_TEST );
+		glEnable( GL_BLEND );
+		glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO );
+		glBlendEquationSeparate( GL_FUNC_ADD, GL_MAX );
+		glEnable( GL_DEPTH_TEST );
+		glEnable( GL_CULL_FACE );
+		glClearColor( 0.2f, 0.3f, 0.4f, 0.5f );
+	}
+
+	/// Back to the defaults the rest of the harness assumes.
+	static void Clean()
+	{
+		for( int u = GLSnapshot::kUnits - 1; u >= 0; --u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		glUseProgram( 0 );
 		glBindVertexArray( 0 );
 		glBindBuffer( GL_ARRAY_BUFFER, 0 );
-		glDeleteVertexArrays( 1, &hostArray );
-		glDeleteBuffers( 1, &hostBuffer );
-		Check( problems == 0, fmt( "%s, three frames: viewport, vertex array, array buffer, program, active unit, framebuffer, "
-		                           "blend, scissor, clear colour, colour mask, ten texture units (%d wrong:%s)",
-		                           effect ? "Over" : "source", problems, what.empty() ? " none" : what.c_str() ) );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+		glDisable( GL_SCISSOR_TEST );
+		glDisable( GL_BLEND );
+		glBlendFunc( GL_ONE, GL_ZERO );
+		glBlendEquation( GL_FUNC_ADD );
+		glDisable( GL_DEPTH_TEST );
+		glDisable( GL_CULL_FACE );
+		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+	}
+};
+
+int runState( const Perturb& )
+{
+	std::printf( "\n=== state: the GL state a host hands over is the state it gets back, from InitGL, every draw and "
+	             "DeInitGL, and the picture is the one a clean context gets\n" );
+	for( bool effect : { false, true } )
+	{
+		const int w = 320, h = 180;
+		HostDirt dirt;
+		std::set< std::string > wrong;
+		int failed = 0, calls = 0;
+		const GLint odd[ 4 ]  = { 7, 5, 300, 170 };
+		const GLint full[ 4 ] = { 0, 0, w, h };
+
+		//One instance through its whole life on a dirty host: InitGL, three
+		//frames each drawn twice (a host's repeat draw), DeInitGL.
+		{
+			Rig rig( effect );
+			dirt.Apply( dirt.drawFBO, odd );
+			GLSnapshot before = GLSnapshot::Take();
+			FFGLViewportStruct viewport = {};
+			viewport.width              = static_cast< FFUInt32 >( w );
+			viewport.height             = static_cast< FFUInt32 >( h );
+			failed += rig.plugin.InitGL( &viewport ) != FF_SUCCESS;
+			GLSnapshot::Take().Differences( before, "InitGL", wrong );
+			++calls;
+			HostDirt::Clean();
+			rig.plugin.SetClockScaleForTest( 1.0 );
+			if( !rig.attach( w, h, nullptr ) )
+				return 1;
+			rig.Set( PT_PATTERN, static_cast< float >( Pattern::GosperGun ) );//a stamp: an upload every seed
+			for( int frame = 0; frame < 3; ++frame )
+			{
+				rig.plugin.SetTime( frame / 60.0 );
+				for( int draw = 0; draw < 2; ++draw )
+				{
+					dirt.Apply( rig.outputFBO, odd );
+					before = GLSnapshot::Take();
+					failed += rig.plugin.ProcessOpenGL( &rig.process ) != FF_SUCCESS;
+					GLSnapshot::Take().Differences( before, "ProcessOpenGL", wrong );
+					++calls;
+				}
+			}
+			dirt.Apply( dirt.drawFBO, odd );
+			before = GLSnapshot::Take();
+			failed += rig.plugin.DeInitGL() != FF_SUCCESS;
+			GLSnapshot::Take().Differences( before, "DeInitGL", wrong );
+			++calls;
+			HostDirt::Clean();
+		}
+
+		//The same 30 frames on a dirty host and on a clean one: one picture.
+		Rig clean( effect ), dirty( effect );
+		if( !clean.Init( w, h ) )
+			return 1;
+		dirt.Apply( dirt.drawFBO, full );
+		{
+			FFGLViewportStruct viewport = {};
+			viewport.width              = static_cast< FFUInt32 >( w );
+			viewport.height             = static_cast< FFUInt32 >( h );
+			failed += dirty.plugin.InitGL( &viewport ) != FF_SUCCESS;
+		}
+		HostDirt::Clean();
+		dirty.plugin.SetClockScaleForTest( 1.0 );
+		if( !dirty.attach( w, h, nullptr ) )
+			return 1;
+		for( Rig* rig : { &clean, &dirty } )
+			rig->Set( PT_PATTERN, static_cast< float >( Pattern::GosperGun ) );
+		for( int frame = 0; frame < 30; ++frame )
+		{
+			clean.Render( 1 );
+			dirty.plugin.SetTime( dirty.TimeOf( dirty.frame++ ) );
+			glBindFramebuffer( GL_FRAMEBUFFER, dirty.outputFBO );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			dirt.Apply( dirty.outputFBO, full );
+			failed += dirty.plugin.ProcessOpenGL( &dirty.process ) != FF_SUCCESS;
+			HostDirt::Clean();
+		}
+		const Floats a = clean.Output(), b = dirty.Output();
+		size_t differ = 0;
+		for( size_t i = 0; i < a.size(); ++i )
+			differ += a[ i ] != b[ i ];
+
+		std::string what;
+		for( const std::string& item : wrong )
+			what += " " + item;
+		Check( wrong.empty() && failed == 0 && differ == 0,
+		       fmt( "%s  %d calls on a dirty host: %zu things not handed back:%s; %d calls failed; the picture after 30 "
+		            "frames: %zu of %zu floats differ from a clean host's",
+		            effect ? "Over  " : "source", calls, wrong.size(), what.empty() ? " none" : what.c_str(), failed, differ,
+		            a.size() ) );
 	}
 	return Verdict();
 }
@@ -2313,7 +2924,8 @@ const std::vector< CheckEntry >& checks()
 		{ "settle", runSettle, false },        { "clock-law", runClockLaw, true }, { "clock", runClock, false },
 		{ "coverage", runCoverage, false },    { "over", runOver, false },         { "prime", runPrime, false },
 		{ "resize", runResize, false },        { "cues", runCues, true },          { "names", runNames, true },
-		{ "state", runState, false },
+		{ "state", runState, false },          { "follower", runFollower, true },  { "redraw", runRedraw, false },
+		{ "alpha", runAlpha, false },          { "diag", runDiag, false },
 	};
 	return list;
 }
@@ -2358,6 +2970,9 @@ int runNegative( bool offlineOnly = false )
 	add( "prime", runPrime, "run the analyser unprimed", []( Perturb& p ) { p.primeOff = true; } );
 	add( "resize", runResize, "clear the state on a resize", []( Perturb& p ) { p.resizeClears = true; } );
 	add( "cues", runCues, "ramp every control between keys", []( Perturb& p ) { p.cuesRamp = true; } );
+	add( "follower", runFollower, "snap every filter on a frame with no time in it (a whole release)", []( Perturb& p ) { p.followerSnap = true; } );
+	add( "redraw", runRedraw, "count every draw as a frame, and snap the analyser with no time in it", []( Perturb& p ) { p.redrawCounted = true; } );
+	add( "alpha", runAlpha, "write the source premultiplied, and read the Over's clip alpha twice", []( Perturb& p ) { p.alphaTwice = true; } );
 
 	if( offlineOnly )
 		cases.erase( std::remove_if( cases.begin(), cases.end(), []( const Case& c ) { return !isOffline( c.name ); } ), cases.end() );
@@ -2390,9 +3005,10 @@ int main( int argc, char** argv )
 {
 	std::string outPath = "/tmp/conway.png";
 	std::vector< std::string > settings;
-	int width = 1280, height = 720, frames = 300;
+	int width = 1280, height = 720, frames = 300, repeat = 1;
 	double fps = 60.0;
-	bool beat = false, effect = false;
+	bool effect    = false;
+	AudioFeed feed = AudioFeed::Silence;
 	std::string mode, scriptPath, clipPath;
 	int filmFrames = -1;
 	bool sizeGiven = false, framesGiven = false;
@@ -2411,6 +3027,9 @@ int main( int argc, char** argv )
 			             "  --frames N        frames before reading back (default 300: 5 s, 75 generations)\n"
 			             "  --fps N           the synthetic clock's rate (default 60)\n"
 			             "  --beat            feed a beat every half second into the Audio buffer\n"
+			             "  --music           the same beat, every bin wobbling between hits as a mix does\n"
+			             "  --repeat N        draw every instant N times at the same host time, as Resolume\n"
+			             "                    does (output, preview, thumbnails); the last draw is read\n"
 			             "  --set \"Name=V\"    set a parameter by its display name. Repeatable.\n"
 			             "  --list            every parameter and its default\n"
 			             "  --pipe            raw RGBA out: the source makes --frames N (0/absent: until the\n"
@@ -2419,7 +3038,8 @@ int main( int argc, char** argv )
 			             "  --script PATH     cues for --pipe/--film: 'frame Name value'\n"
 			             "  --expect          a draft of the fleet Arena gate's expectation\n\n"
 			             "  checks: --patterns --rules --reference --count --settle --clock --coverage --over-check --prime\n"
-			             "          --resize --state   no GL: --literature --settle-law --clock-law --cues --names\n"
+			             "          --resize --state --redraw --alpha --diag   no GL: --literature --settle-law --clock-law\n"
+			             "          --cues --names --follower\n"
 			             "          --negative   --bench\n"
 			             "  --offline         the checks and negative controls that need no GL context (CI)\n" );
 			return 0;
@@ -2436,7 +3056,11 @@ int main( int argc, char** argv )
 		else if( argument == "--fps" && hasNext )
 			fps = std::strtod( argv[ ++i ], nullptr );
 		else if( argument == "--beat" )
-			beat = true;
+			feed = AudioFeed::Pulses;
+		else if( argument == "--music" )
+			feed = AudioFeed::Music;
+		else if( argument == "--repeat" && hasNext )
+			repeat = std::max( 1, std::atoi( argv[ ++i ] ) );
 		else if( argument == "--over" )
 			effect = true;
 		else if( argument == "--clip" && hasNext )
@@ -2581,9 +3205,9 @@ int main( int argc, char** argv )
 		//The fleet's two shapes: an effect is frames in, frames out (toner's);
 		//a source makes --frames of them, or runs until the reader hangs up
 		//(pattern's).
-		result = runPipe( effect, width, height, fps, scriptPath, framesGiven ? frames : 0, effect, beat, settings );
+		result = runPipe( effect, width, height, fps, scriptPath, framesGiven ? frames : 0, effect, feed, repeat, settings );
 	else if( mode == "film" )
-		result = runPipe( effect, width, height, fps, scriptPath, filmFrames, false, beat, settings );
+		result = runPipe( effect, width, height, fps, scriptPath, filmFrames, false, feed, repeat, settings );
 	else if( mode == "negative" )
 		result = runNegative();
 	else if( mode == "bench" )
@@ -2627,11 +3251,11 @@ int main( int argc, char** argv )
 					return 2;
 				}
 			}
-			if( beat )
-				rig.feed = AudioFeed::Pulses;
+			rig.feed   = feed;
+			rig.repeat = repeat;
 			if( !rig.Render( std::max( frames, 1 ) ) )
 				result = 1;
-			else if( writePng( outPath, width, height, rig.Output() ) )
+			else if( writePng( outPath, width, height, rig.Output(), !effect ) )
 				std::printf( "wrote %s -- %dx%d, %d frames at %g fps (%.2f s), generation %llu\n", outPath.c_str(), width, height,
 				             frames, fps, frames / fps, static_cast< unsigned long long >( rig.plugin.Generation() ) );
 			else

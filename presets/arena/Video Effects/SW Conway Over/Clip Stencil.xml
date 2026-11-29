@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Clip Stencil" uniqueId="LF02" className="SW Conway Over">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <RenderPass name="SW Conway Over" type="DryWetEffect" uniqueTypeId="LF02" uniqueId="3753218658192" baseType="DryWetEffect">
+    <Params name="Params">
+    </Params>
+    <RenderPass name="SW Conway Over" type="FFGLEffect" uniqueTypeId="LF02" uniqueId="9516001681796" baseType="Effect" dwType="Effect">
+      <Params name="Params">
+        <ParamChoice name="Rule" T="FLOAT" default="0" value="2" storeChoices="0"/>
+        <ParamChoice name="Edges" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Speed" T="DOUBLE" default="0.4923737645149231" value="0.534">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Smooth" T="DOUBLE" default="0.3499999940395355" value="0.35">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Pattern" T="FLOAT" default="6" value="6" storeChoices="0"/>
+        <ParamRange name="Density" T="DOUBLE" default="0.3499999940395355" value="0.35">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <Param name="Auto Reseed" T="BOOL" default="1" value="1"/>
+        <ParamRange name="Noise" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Feed" T="DOUBLE" default="0.30000001192092896" value="1">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Cell Size" T="DOUBLE" default="0.49367961287498474" value="0.4254">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Gap" T="DOUBLE" default="0.23999999463558197" value="0.24">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Palette" T="FLOAT" default="0" value="3" storeChoices="0"/>
+        <ParamRange name="Age Span" T="DOUBLE" default="0.5340200066566467" value="0.534">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Trail" T="DOUBLE" default="0.29905200004577637" value="0.2314">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Clip Colour" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Backdrop" T="DOUBLE" default="0.3499999940395355" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="LF02"/>
+    </RenderPass>
+  </RenderPass>
+</Preset>

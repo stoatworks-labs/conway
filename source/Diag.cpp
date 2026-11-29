@@ -7,6 +7,9 @@
 
 #if defined( _WIN32 )
 	#include <windows.h>
+#else
+	#include <sys/stat.h>
+	#include <sys/types.h>
 #endif
 
 namespace conway::diag
@@ -67,8 +70,17 @@ void createDirectories( const std::string& path )
 	}
 	CreateDirectoryA( path.c_str(), nullptr );
 #else
-	std::string command = "mkdir -p '" + path + "'";
-	(void)std::system( command.c_str() );
+	//mkdir(2), a folder at a time, never `std::system( "mkdir -p '...'" )`:
+	//that forked a shell inside the host and stopped at the first quote in
+	//the path (a home folder called O'Brien), so the log was never written.
+	std::string partial;
+	for( size_t i = 0; i <= path.size(); ++i )
+	{
+		if( i == path.size() || ( path[ i ] == '/' && i > 0 ) )
+			(void)mkdir( partial.c_str(), 0755 );
+		if( i < path.size() )
+			partial += path[ i ];
+	}
 #endif
 }
 

@@ -7,11 +7,25 @@ namespace conway::audio
 {
 namespace
 {
-/// A one-pole coefficient for a time constant, given the frame length. Returns
-/// 1 -- snap straight to the target -- for a time constant of zero.
-float coefficient( float dt, float tau )
+/// A one-pole coefficient for a time constant, given the frame length: 1 --
+/// snap straight to the target -- for a time constant of zero, and on the
+/// first frame after a reset, which has nothing to filter from.
+///
+/// **No time passed is no movement at all**, never a whole release. Resolume
+/// draws each instant two or more times (output, preview, thumbnails) with
+/// SetTime repeating the same time, and the frame the clock's unit is settled
+/// on, or a stopped clock, passes none either. The copied analyser snapped on
+/// dt == 0: the peak dropped to the level, the adaptive flux floor to the
+/// repeat's zero flux and the kick to nothing, so the next small rise in the
+/// music cleared a floor of almost nothing and fired an onset. `snap` is the
+/// harness's negative control for the rule (`cwtest --follower`).
+float coefficient( float dt, float tau, bool first, bool snap )
 {
-	if( tau <= 1e-4f || dt <= 0.0f )
+	if( first )
+		return 1.0f;
+	if( !( dt > 0.0f ) )
+		return snap ? 1.0f : 0.0f;
+	if( tau <= 1e-4f )
 		return 1.0f;
 
 	return 1.0f - std::exp( -dt / tau );
@@ -55,11 +69,16 @@ void Analyser::Update( const float* bins, int count, float dt, const Settings& s
 {
 	const int n = std::clamp( count, 0, kBins );
 
-	const float attack   = coefficient( dt, std::max( 0.0f, settings.attackSeconds ) );
-	const float release  = coefficient( dt, std::max( 0.0f, settings.releaseSeconds ) );
-	const float peakFall = coefficient( dt, kPeakTau );
-	const float fluxFall = coefficient( dt, 1.0f );
-	const float holdFall = coefficient( dt, std::max( 0.0f, settings.holdSeconds ) );
+	//The first frame after a reset has no history: it snaps (see the cold
+	//start below). Any other frame moves by the time that passed, and with
+	//none passed (a repeat draw of the same instant) nothing moves.
+	const bool first     = !primed;
+	const bool snap      = snapWithoutTimeForTest;
+	const float attack   = coefficient( dt, std::max( 0.0f, settings.attackSeconds ), first, snap );
+	const float release  = coefficient( dt, std::max( 0.0f, settings.releaseSeconds ), first, snap );
+	const float peakFall = coefficient( dt, kPeakTau, first, snap );
+	const float fluxFall = coefficient( dt, 1.0f, first, snap );
+	const float holdFall = coefficient( dt, std::max( 0.0f, settings.holdSeconds ), first, snap );
 
 	float sum      = 0.0f;
 	float riseSum  = 0.0f;
@@ -98,7 +117,7 @@ void Analyser::Update( const float* bins, int count, float dt, const Settings& s
 	//
 	// On the very first frame there is no previous frame. `binPrevious` is a
 	// buffer of zeroes, so every bin reads as having risen from silence and
-	// the flux comes out enormous -- and because `dt` is zero on that frame
+	// the flux comes out enormous -- and because that frame has no history
 	// every one-pole below snaps rather than filters, so `fluxMean` takes
 	// that whole number as its adaptive floor. The bar is then several times
 	// any real onset and decays with a one-second time constant, which

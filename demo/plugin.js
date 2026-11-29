@@ -615,6 +615,7 @@ function createRenderer(gl, quad) {
     setIvec2(p, 'ClipRaster', clipRaster[0], clipRaster[1]);
     p.set('Threshold', ThresholdFromParam(host('threshold')));
     p.setInt('MirrorForTest', 0);
+    p.setInt('AlphaTwiceForTest', 0);
     // Both buffers: the crossfade from the last generation starts from this one.
     drawInto(st.current);
     drawInto(st.previous);
@@ -652,6 +653,7 @@ function createRenderer(gl, quad) {
     setIvec2(p, 'ClipRaster', clipRaster[0], clipRaster[1]);
     p.set('Threshold', ThresholdFromParam(host('threshold')));
     p.setInt('MirrorForTest', 0);
+    p.setInt('AlphaTwiceForTest', 0);
     // The audio patch: only an onset sets one, and there is none.
     p.setInt('PatchRadius', 0);
     setIvec2(p, 'PatchCentre', 0, 0);
@@ -697,7 +699,16 @@ function createRenderer(gl, quad) {
     p.set('Backdrop', st.isEffect ? clamp01(host('backdrop')) : 0.0);
     p.set('MixAmount', st.isEffect ? clamp01(host('mix')) : 1.0);
     p.setInt('PointSampleForTest', 0);
+    p.setInt('AlphaTwiceForTest', 0);
+    // The source writes STRAIGHT alpha, as Resolume reads a source's output;
+    // this page's canvas is premultiplied, so the colour is multiplied by its
+    // alpha on the way in. The Over writes premultiplied and goes in as it is.
+    if (!st.isEffect) {
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ZERO, gl.ONE, gl.ZERO);
+    }
     quad.draw();
+    gl.disable(gl.BLEND);
     unbind(3);
   }
 
@@ -962,8 +973,8 @@ const mounted = mountDemo({
     'Nothing audio. The plugin declares an Audio FFT buffer that Resolume fills, with Audio Steps (generations per onset) and Audio Seeds (a patch of soup per onset) over it. A browser has no Resolume FFT, so all three are absent from this panel rather than present and dead. With no spectrum the plugin’s analyser never fires, so leaving them out changes nothing the page draws.',
     'Step and Reseed are FF_TYPE_EVENT in the plugin. The kit has no event control, so they are toggles the page releases after one frame — one press, one rising edge, which is what the plugin counts. Seed is FF_TYPE_INTEGER (0–9999); it is a dropdown here offering 0–99. The About block is not on the panel.',
     'Switching the Plugin dropdown is a new instance, as it would be in Resolume: the field starts again and every control goes to that plugin’s constructor default. The Over declares five more controls (Threshold, Feed, Clip Colour, Backdrop, Mix) and a seventh Pattern, Clip, its default; Pattern is shown as two rows of the same name because the kit’s dropdowns have one fixed list, and only the chosen plugin’s is visible.',
-    'The clock is the page’s: seconds from frame deltas, capped at a tenth of a second a frame. The plugin’s vote on whether the host sends seconds or milliseconds is not ported, because this host’s unit is known. Restart is a clock jump, which the plugin takes as no time passing, so the field carries on; switching the Plugin dropdown is what starts it again. With the page paused no frames run, so after a Step press Smooth’s crossfade stays at its start — step by hand with Speed at 0 and the page playing, or with Smooth at 0.',
-    'Over: the clip is the kit’s generated one (or your own file), premultiplied, and the plugin reads the brightest channel times alpha — so over the transparency clip a half-transparent edge counts as alpha squared, where Resolume’s own clips may arrive straight. The grid follows the output’s aspect, so the 16:9 Composition presets all run the same grid; a file of another shape re-grids, keeping the middle.',
+    'The clock is the page’s: seconds from frame deltas, capped at a tenth of a second a frame. The plugin’s vote on whether the host sends seconds or milliseconds is not ported, because this host’s unit is known, and nor is its repeat-draw guard (Resolume draws each instant two or more times; this page draws each once). Restart is a clock jump, which the plugin takes as no time passing, so the field carries on; switching the Plugin dropdown is what starts it again. With the page paused no frames run, so after a Step press Smooth’s crossfade stays at its start — step by hand with Speed at 0 and the page playing, or with Smooth at 0.',
+    'Over: the clip is the kit’s generated one (or your own file), premultiplied, as Resolume hands an effect its input, and the plugin reads its brightest channel as it comes — a half-transparent edge counts as its colour times its alpha, once. The source writes straight alpha, as Resolume reads a source’s output; this page’s canvas is premultiplied, so the page multiplies the colour by its alpha on the way in. The grid follows the output’s aspect, so the 16:9 Composition presets all run the same grid; a file of another shape re-grids, keeping the middle.',
     'Nothing here is measured. The plugin’s harness asks it for the published facts of Life (the R-pentomino’s 116 cells at generation 1103, Diehard gone at 130, the gun’s period 30), holds all thirteen rules to an independent stepper bit for bit, checks the count, the settle law, the clock and the box filter, each with a negative control — and that harness, not this page, is the reason to believe the automaton. The plugin itself has never been loaded into Resolume.',
   ],
 

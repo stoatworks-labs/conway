@@ -1,5 +1,7 @@
 #include "Conway.h"
 
+#include "ArenaPresets.h"
+
 #include "Diag.h"
 #include "GLState.h"
 #include "Hash.h"
@@ -32,6 +34,12 @@ double wallSeconds()
 }
 
 constexpr int kClockVotes = 4;
+/// A draw whose host time moved by less than this (and not backwards) is the
+/// same instant drawn again. Half a millisecond is 2000 fps.
+constexpr double kRepeatSeconds = 0.0005;
+/// More repeats in a row than any host draws one instant for. Past this the
+/// clock has stopped, and every draw counts as a frame again.
+constexpr int kMaxRepeats = 8;
 /// Host seconds. A bigger forward step, or any backward one, is a jump -- a
 /// clip trigger or a scrub -- and no time passes across it. One second, as
 /// radar: an automaton at 2 fps should still run.
@@ -96,6 +104,18 @@ static_assert( PT_COUNT - PT_ABOUT_TEXT == stoatworks::about::kParamCount,
                "the About run no longer matches StoatworksAbout.h" );
 
 //---------------------------------------------------------------------------
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	conway::diag::init();
+	conway::diag::info( message );
+}
+} // namespace
+
 ConwayPlugin::ConwayPlugin( bool effect ) :
 	isEffect( effect ),
 	hostOrder( HostOrder( effect ) )
@@ -205,6 +225,10 @@ ConwayPlugin::ConwayPlugin( bool effect ) :
 		}
 		SetParamGroup( host, GroupOf( id ) );
 	}
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 ConwayPlugin::~ConwayPlugin() = default;
@@ -212,6 +236,9 @@ ConwayPlugin::~ConwayPlugin() = default;
 //---------------------------------------------------------------------------
 FFResult ConwayPlugin::InitGL( const FFGLViewportStruct* vp )
 {
+	//The quad is built through ffglex, whose scoped bindings reset to 0, and
+	//the two textures are bound to be filled: the host's state goes back.
+	HostGLState restore;
 	diag::init();
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR ) + " renderer="
 	            + glStringOrUnknown( GL_RENDERER ) + " version=" + glStringOrUnknown( GL_VERSION ) );
@@ -271,13 +298,57 @@ FFResult ConwayPlugin::InitGL( const FFGLViewportStruct* vp )
 //---------------------------------------------------------------------------
 void ConwayPlugin::UpdateClock()
 {
+	repeated             = false;
 	const double wallNow = wallSeconds();
 	if( wallStart < 0.0 )
 		wallStart = wallNow;
-	const double raw = hostTime;
+	const double raw     = hostTime;
+	const bool hostTicks = raw >= 0.0;
 
-	//Resolume has been seen sending seconds and milliseconds through SetTime:
-	//vote on the unit against the wall clock (rosette's code, via radar).
+	//-------------------------------------------------------------------
+	// The same instant, drawn again? Resolume draws each instant two or more
+	// times -- output, preview, thumbnails -- with SetTime repeating the same
+	// time. Compared on the clock that is driving: the host's number when there
+	// is one (before its unit is settled, any change at all is a new instant,
+	// because the wall clock moves between two draws of the same one), the wall
+	// clock when there is not. A repeat leaves everything where the instant's
+	// first draw put it -- `now`, and the readings the next frame and the next
+	// vote are measured from -- and draws what that draw drew. More than
+	// kMaxRepeats in a row is a clock that has stopped, and every draw counts
+	// again.
+	//-------------------------------------------------------------------
+	bool candidate = false;
+	if( counted && repeatGuard )
+	{
+		if( hostTicks && lastRawTime >= 0.0 )
+		{
+			const double rawStep = raw - lastRawTime;
+			candidate = clockScale != 0.0 ? rawStep >= 0.0 && rawStep * clockScale < kRepeatSeconds : rawStep == 0.0;
+		}
+		else if( !hostTicks && lastRawTime < 0.0 )
+		{
+			const double wallStep = wallNow - lastWallTime;
+			candidate             = wallStep >= 0.0 && wallStep < kRepeatSeconds;
+		}
+	}
+	if( candidate )
+	{
+		if( repeatRun <= kMaxRepeats )
+			++repeatRun;
+		if( repeatRun <= kMaxRepeats )
+		{
+			repeated = true;
+			return;
+		}
+	}
+	else
+		repeatRun = 0;
+	counted = true;
+
+	//Resolume sends milliseconds (measured in Arena 7.27.1 and 7.29), the
+	//harness and the SDK's header seconds: vote on the unit against the wall
+	//clock (rosette's code, via radar), between counted frames only, so a
+	//repeat draw cannot shorten the wall interval a vote is measured over.
 	if( clockScale == 0.0 && raw >= 0.0 && lastRawTime >= 0.0 && lastWallTime >= 0.0 )
 	{
 		const double hostDelta = raw - lastRawTime;
@@ -371,6 +442,7 @@ void ConwayPlugin::seed()
 	setIvec2( seedShader, "ClipRaster", clipRaster[ 0 ], clipRaster[ 1 ] );
 	seedShader.Set( "Threshold", static_cast< float >( ThresholdFromParam( params[ PT_THRESHOLD ] ) ) );
 	seedShader.Set( "MirrorForTest", mirrorForTest ? 1 : 0 );
+	seedShader.Set( "AlphaTwiceForTest", alphaTwiceForTest ? 1 : 0 );
 	//Both buffers: the crossfade from the last generation starts from this one.
 	for( PassBuffer* target : { &current, &previous } )
 	{
@@ -414,6 +486,7 @@ void ConwayPlugin::step( bool ruleOn, bool withPatch )
 		setIvec2( stepShader, "ClipRaster", clipRaster[ 0 ], clipRaster[ 1 ] );
 		stepShader.Set( "Threshold", static_cast< float >( ThresholdFromParam( params[ PT_THRESHOLD ] ) ) );
 		stepShader.Set( "MirrorForTest", mirrorForTest ? 1 : 0 );
+		stepShader.Set( "AlphaTwiceForTest", alphaTwiceForTest ? 1 : 0 );
 		stepShader.Set( "PatchRadius", withPatch ? patchRadius : 0 );
 		setIvec2( stepShader, "PatchCentre", patchCentre[ 0 ], patchCentre[ 1 ] );
 		setUint( stepShader, "PatchU", ThresholdU32( DensityFromParam( params[ PT_DENSITY ] ) ) );
@@ -519,13 +592,12 @@ FFResult ConwayPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 		input = pgl->inputTextures[ 0 ];
 	}
 
-	ScopedGLState restore;
-	const GLint* hostViewport = restore.saved.viewport;
+	HostGLState restore;
+	const GLint* hostViewport = restore.viewport;
 	const int width           = input ? static_cast< int >( input->Width ) : hostViewport[ 2 ];
 	const int height          = input ? static_cast< int >( input->Height ) : hostViewport[ 3 ];
 	if( width <= 0 || height <= 0 )
 		return FF_FAIL;
-	glDisable( GL_BLEND );
 	clipTexture     = input ? input->Handle : 0;
 	clipRaster[ 0 ] = width;
 	clipRaster[ 1 ] = height;
@@ -537,6 +609,15 @@ FFResult ConwayPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 	// nothing).
 	//-------------------------------------------------------------------
 	UpdateClock();
+	if( repeated && current.IsValid() )
+	{
+		//The same instant drawn again (output, preview, thumbnails): nothing
+		//advances -- no generation, no onset, no press read, no count -- and
+		//it draws what the instant's first draw drew, onto this draw's
+		//framebuffer and raster.
+		composite( input, hostViewport, pgl->HostFBO, width, height );
+		return FF_SUCCESS;
+	}
 	if( settledJump )
 	{
 		lastNow     = -1.0;
@@ -769,6 +850,7 @@ void ConwayPlugin::composite( const FFGLTextureStruct* input, const GLint* hostV
 	compositeShader.Set( "Backdrop", isEffect ? std::clamp( params[ PT_BACKDROP ], 0.0f, 1.0f ) : 0.0f );
 	compositeShader.Set( "MixAmount", isEffect ? std::clamp( params[ PT_MIX ], 0.0f, 1.0f ) : 1.0f );
 	compositeShader.Set( "PointSampleForTest", pointSampleForTest ? 1 : 0 );
+	compositeShader.Set( "AlphaTwiceForTest", alphaTwiceForTest ? 1 : 0 );
 	quad.Draw();
 	unbindTextureUnits( 3 );
 }
@@ -776,6 +858,7 @@ void ConwayPlugin::composite( const FFGLTextureStruct* input, const GLint* hostV
 //---------------------------------------------------------------------------
 FFResult ConwayPlugin::DeInitGL()
 {
+	HostGLState restore;
 	for( FFGLShader* shader : { &seedShader, &copyShader, &stepShader, &countShader, &compositeShader } )
 		shader->FreeGLResources();
 	quad.Release();

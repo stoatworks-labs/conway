@@ -37,14 +37,18 @@ bool aliveOf( uint s )
 // value is the clip's texel holding the cell's centre, found in INTEGER
 // arithmetic -- floor( ( c + 1/2 ) x raster / grid ) as ( 2c + 1 ) raster /
 // ( 2 grid ) -- so which pixel decides a cell is exact on any GPU. Brightness
-// is the brightest channel times alpha, not luma: a saturated blue has luma
-// 0.07 and would never be alive (radar's lesson).
+// is the brightest channel, not luma: a saturated blue has luma 0.07 and
+// would never be alive (radar's lesson). An effect's input is PREMULTIPLIED,
+// so that channel is already the brightness times the coverage: a transparent
+// part of the clip is never alive and a half-transparent one is half as
+// bright, with no second alpha (which made a soft edge alpha squared).
 //===========================================================================
 const char* const kClipCommon = R"(
 uniform sampler2D Clip;
 uniform ivec2 ClipRaster;
 uniform float Threshold;
 uniform int MirrorForTest;
+uniform int AlphaTwiceForTest;
 
 ivec2 clipPixelOf( ivec2 c, ivec2 grid )
 {
@@ -56,8 +60,11 @@ ivec2 clipPixelOf( ivec2 c, ivec2 grid )
 
 bool clipBright( ivec2 c, ivec2 grid )
 {
-	vec4 t = texelFetch( Clip, clipPixelOf( c, grid ), 0 );
-	return max( max( t.r, t.g ), t.b ) * t.a > Threshold;
+	vec4 t      = texelFetch( Clip, clipPixelOf( c, grid ), 0 );
+	float value = max( max( t.r, t.g ), t.b );
+	if( AlphaTwiceForTest == 1 )
+		value *= t.a;
+	return value > Threshold;
 }
 )";
 
@@ -266,10 +273,13 @@ void main()
 // cell smaller than a pixel averages, and the picture's integral is the lit
 // area (`cwtest --coverage`). At most kSpan cells per axis per pixel.
 //
-// A cell's colour is premultiplied: a live one by its age, from Newborn to
-// Elder over Age Span generations (Spectrum: a hue that turns with age); a
-// dead one glows in TrailColour at exp( -since / Trail ), its alpha the same.
-// The last generation is crossfaded into this one by Phase.
+// A cell's colour is premultiplied while it is filtered: a live one by its
+// age, from Newborn to Elder over Age Span generations (Spectrum: a hue that
+// turns with age); a dead one glows in TrailColour at exp( -since / Trail ),
+// its alpha the same. The last generation is crossfaded into this one by
+// Phase. The source writes the result STRAIGHT, which is how Resolume reads
+// a source; the Over mixes it with its premultiplied clip and writes
+// premultiplied, which is how Resolume reads an effect.
 //===========================================================================
 const char* const kCompositeFragment = R"(
 uniform usampler2D Current;
@@ -291,6 +301,7 @@ uniform float ClipColour;
 uniform float Backdrop;
 uniform float MixAmount;
 uniform int PointSampleForTest;
+uniform int AlphaTwiceForTest;
 out vec4 FragColor;
 
 const int kSpan = 12;
@@ -358,9 +369,15 @@ void main()
 
 	if( IsEffect == 0 )
 	{
-		//Premultiplied: where nothing lives the source is transparent, so it
-		//layers over whatever is below it in the composition.
-		FragColor = life;
+		//Straight alpha, which is how Resolume reads a source's output: where
+		//nothing lives it is transparent and carries no colour, so it layers
+		//over whatever is below it, and an antialiased edge, a gap's rim, a
+		//crossfade and a fading trail keep their cell's own colour while the
+		//host multiplies by the coverage, once. Written premultiplied, the
+		//host multiplied twice: dark rims, and trails and fades as the square
+		//of their glow.
+		vec3 straight = life.a > 0.0 ? min( life.rgb / life.a, vec3( 1.0 ) ) : vec3( 0.0 );
+		FragColor     = AlphaTwiceForTest == 1 ? life : vec4( straight, life.a );
 		return;
 	}
 	//The clip's own texel, fetched, not filtered, so Mix 0 hands it back bit

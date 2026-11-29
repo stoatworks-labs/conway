@@ -23,6 +23,10 @@ MUTANTS=(
 	"source/Shaders.cpp|vec2 b = min( hi, vec2( x + 1, y + 1 ) - inset );|vec2 b = min( hi, vec2( x + 1, y + 1 ) + inset );|--coverage|GLSL: the lit square grows past its cell on one side, - -> +"
 	"source/Clock.h|owed -= whole;|owed += whole;|--clock-law|C++: the clock banks the generations it ran, -= -> +="
 	"source/Settle.h|for( int p = 1; p <= maxPeriod; ++p )|for( int p = 2; p <= maxPeriod; ++p )|--settle-law|C++: a constant population is never settled, 1 -> 2"
+	"source/Conway.cpp|rawStep * clockScale < kRepeatSeconds|rawStep * clockScale > kRepeatSeconds|--redraw|C++: a repeat draw of the same instant counted as a new frame, < -> >"
+	"source/Audio.cpp|return snap ? 1.0f : 0.0f;|return snap ? 1.0f : 1.0f;|--follower|C++: a frame with no time in it is a whole release, 0 -> 1"
+	"source/Shaders.cpp|min( life.rgb / life.a, vec3( 1.0 ) )|min( life.rgb * life.a, vec3( 1.0 ) )|--alpha|GLSL: the source writes its colour premultiplied, not straight, / -> *"
+	"source/GLState.h|for( int unit = kUnits - 1; unit >= 0; --unit )|for( int unit = kUnits - 1; unit >= 1; --unit )|--state|C++: the host's texture on unit 0 is not put back, 0 -> 1"
 )
 
 caught=0

@@ -35,6 +35,7 @@ uniform sampler2D Clip;
 uniform ivec2 ClipRaster;
 uniform float Threshold;
 uniform int MirrorForTest;
+uniform int AlphaTwiceForTest;
 
 ivec2 clipPixelOf( ivec2 c, ivec2 grid )
 {
@@ -46,8 +47,11 @@ ivec2 clipPixelOf( ivec2 c, ivec2 grid )
 
 bool clipBright( ivec2 c, ivec2 grid )
 {
-	vec4 t = texelFetch( Clip, clipPixelOf( c, grid ), 0 );
-	return max( max( t.r, t.g ), t.b ) * t.a > Threshold;
+	vec4 t      = texelFetch( Clip, clipPixelOf( c, grid ), 0 );
+	float value = max( max( t.r, t.g ), t.b );
+	if( AlphaTwiceForTest == 1 )
+		value *= t.a;
+	return value > Threshold;
 }
 `;
 
@@ -249,6 +253,7 @@ uniform float ClipColour;
 uniform float Backdrop;
 uniform float MixAmount;
 uniform int PointSampleForTest;
+uniform int AlphaTwiceForTest;
 out vec4 FragColor;
 
 const int kSpan = 12;
@@ -316,9 +321,15 @@ void main()
 
 	if( IsEffect == 0 )
 	{
-		//Premultiplied: where nothing lives the source is transparent, so it
-		//layers over whatever is below it in the composition.
-		FragColor = life;
+		//Straight alpha, which is how Resolume reads a source's output: where
+		//nothing lives it is transparent and carries no colour, so it layers
+		//over whatever is below it, and an antialiased edge, a gap's rim, a
+		//crossfade and a fading trail keep their cell's own colour while the
+		//host multiplies by the coverage, once. Written premultiplied, the
+		//host multiplied twice: dark rims, and trails and fades as the square
+		//of their glow.
+		vec3 straight = life.a > 0.0 ? min( life.rgb / life.a, vec3( 1.0 ) ) : vec3( 0.0 );
+		FragColor     = AlphaTwiceForTest == 1 ? life : vec4( straight, life.a );
 		return;
 	}
 	//The clip's own texel, fetched, not filtered, so Mix 0 hands it back bit

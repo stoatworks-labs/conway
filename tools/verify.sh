@@ -173,8 +173,8 @@ check_bundle "$BUILD/Conway Over.bundle" "Conway Over" "com.stoatworks.ffgl.conw
 step "Checks (this Mac's GPU, 1280x720 and 320x180)"
 #---------------------------------------------------------------------------
 # Every claim the README makes, in the order the README makes them.
-CHECKS="patterns rules reference count settle clock coverage over-check prime resize state"
-for check in literature $CHECKS settle-law clock-law cues names; do
+CHECKS="patterns rules reference count settle clock coverage over-check prime resize state alpha diag"
+for check in literature $CHECKS redraw settle-law clock-law cues names follower; do
 	if out=$( "$CWTEST" --$check 2>&1 ); then
 		printf '   ok   cwtest --%s: %s\n' "$check" "$( printf '%s\n' "$out" | grep -c '^  ok' ) checks"
 	else
@@ -189,7 +189,9 @@ step "Software renderer (CI's, at 320x180)"
 # The same checks on Apple's software renderer, which is what a GPU-less CI
 # runner falls back to, and where a check that only holds on this GPU is
 # found before CI finds it. The two 640x640 methuselah runs are skipped there
-# (minutes each; CWTEST_HEAVY=1 runs them), and the skip is printed.
+# (minutes each; CWTEST_HEAVY=1 runs them), and the skip is printed. --redraw
+# is not run there: what it checks is the C++ clock's, whatever draws the
+# pixels, and on the software renderer it takes over a minute.
 for check in $CHECKS; do
 	if out=$( CWTEST_RENDERER=software "$CWTEST" --$check --size 320x180 2>&1 ); then
 		skipped=$( printf '%s\n' "$out" | grep -c '^  skip' || true )
@@ -199,6 +201,32 @@ for check in $CHECKS; do
 		fail "cwtest --$check on the software renderer -- run: CWTEST_RENDERER=software $CWTEST --$check --size 320x180"
 	fi
 done
+
+#---------------------------------------------------------------------------
+step "Repeat draws"
+#---------------------------------------------------------------------------
+# Resolume draws each instant two or more times (output, preview, thumbnails),
+# with SetTime repeating the time. 240 frames of music, Life stepping and
+# seeding on its onsets, drawn once and drawn three times, must be the same
+# bytes, for both plugins. Before the repeat guard, a third of each film
+# differed: the field ran ahead and the onset detector fired on every repeat.
+once=$( mktemp ); thrice=$( mktemp )
+for plugin in source over; do
+	flag=""; [[ "$plugin" == over ]] && flag="--over"
+	for n in 1 3; do
+		[[ "$n" == 1 ]] && dest="$once" || dest="$thrice"
+		"$CWTEST" --film 240 $flag --music --set "Audio Steps=2" --set "Audio Seeds=0.3" --size 320x180 \
+			--repeat "$n" >"$dest" 2>/dev/null || fail "$plugin: --film --repeat $n"
+	done
+	bytes=$( wc -c <"$once" | tr -d ' ' )
+	[[ "$bytes" == "$(( 320 * 180 * 4 * 240 ))" ]] || fail "$plugin: the film is $bytes bytes"
+	if ! cmp -s "$once" "$thrice"; then
+		differ=$( cmp -l "$once" "$thrice" | wc -l | tr -d ' ' )
+		fail "$plugin: drawn three times, $differ of $bytes bytes differ from drawn once"
+	fi
+	echo "ok   $plugin: 240 frames of music drawn three times are drawn once, byte for byte ($bytes bytes)"
+done
+rm -f "$once" "$thrice"
 
 #---------------------------------------------------------------------------
 step "Offline (what CI runs)"
@@ -236,6 +264,11 @@ status=0
 "$CWTEST" --over --pipe --size 64x36 --script "$cues" < "$raw" >/dev/null 2>&1 || status=$?
 [[ "$status" -eq 2 ]] || fail "a cue naming no parameter gave exit $status, not 2"
 echo "ok   a cue naming no parameter is refused (exit 2)"
+# An option set by its name once read as 0 and rendered the default quietly.
+status=0
+"$CWTEST" --pipe --size 64x36 --frames 1 --set "Palette=Ice" >/dev/null 2>&1 || status=$?
+[[ "$status" -eq 2 ]] || fail "--set \"Palette=Ice\" gave exit $status, not 2 (an option takes its index)"
+echo "ok   --set with a word for a number is refused (exit 2)"
 head -c $(( frame * 20 )) /dev/zero > "$raw"
 set +e
 "$CWTEST" --pipe --size 64x36 2>/dev/null | head -c 1 >/dev/null
@@ -272,6 +305,23 @@ step "Dead controls"
 #---------------------------------------------------------------------------
 # The only thing that catches a uniform whose name does not match the C++.
 python3 tools/sweep.py --build "$BUILD" || fail "a dead control"
+
+#---------------------------------------------------------------------------
+step "Arena presets"
+#---------------------------------------------------------------------------
+# The XML compiled into both plugins (presets/arena/**.xml) must be what
+# presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	printf '   ok   presets/arena/**.xml agrees with presets/arena.json\n'
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
+fi
+
 
 #---------------------------------------------------------------------------
 step "Cost"

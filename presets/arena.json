@@ -1,0 +1,263 @@
+{
+  "SW Conway": {
+    "kind": "source",
+    "uid": "LF01",
+    "keep": [
+      "Seed",
+      "Audio",
+      "Audio Steps",
+      "Audio Seeds"
+    ],
+    "presets": [
+      {
+        "name": "Gosper Gun",
+        "params": {
+          "Edges": "Dead",
+          "Noise": 0.0,
+          "Auto Reseed": false,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Conway",
+          "Pattern": "Gosper Gun",
+          "Speed": 0.534,
+          "Cell Size": 0.6943,
+          "Gap": 0.24,
+          "Palette": "Phosphor",
+          "Age Span": 0.534,
+          "Trail": 0.4147
+        }
+      },
+      {
+        "name": "Brian's Brain",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Brian's Brain",
+          "Pattern": "Soup",
+          "Speed": 0.534,
+          "Cell Size": 0.4254,
+          "Gap": 0.1,
+          "Palette": "Ice",
+          "Age Span": 0.534,
+          "Trail": 0.5
+        }
+      },
+      {
+        "name": "Maze Bloom",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.2,
+          "Density": 0.35,
+          "Rule": "Maze",
+          "Pattern": "R-pentomino",
+          "Speed": 0.5927,
+          "Cell Size": 0.4254,
+          "Gap": 0.1,
+          "Palette": "Heat",
+          "Age Span": 0.767,
+          "Trail": 0.2314
+        }
+      },
+      {
+        "name": "Day and Night",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.5,
+          "Rule": "Day & Night",
+          "Pattern": "Soup",
+          "Speed": 0.534,
+          "Cell Size": 0.4937,
+          "Gap": 0.24,
+          "Palette": "Spectrum",
+          "Age Span": 0.6667,
+          "Trail": 0.2991
+        }
+      },
+      {
+        "name": "Star Wars Streaks",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Star Wars",
+          "Pattern": "Soup",
+          "Speed": 0.534,
+          "Cell Size": 0.4254,
+          "Gap": 0.15,
+          "Palette": "Heat",
+          "Age Span": 0.4337,
+          "Trail": 0.5
+        }
+      },
+      {
+        "name": "Glider Fleet",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.5,
+          "Density": 0.35,
+          "Rule": "Conway",
+          "Pattern": "Gliders",
+          "Speed": 0.534,
+          "Cell Size": 0.4254,
+          "Gap": 0.24,
+          "Palette": "Phosphor",
+          "Age Span": 0.534,
+          "Trail": 0.6157
+        }
+      }
+    ]
+  },
+  "SW Conway Over": {
+    "kind": "effect",
+    "uid": "LF02",
+    "keep": [
+      "Seed",
+      "Audio",
+      "Audio Steps",
+      "Audio Seeds",
+      "Threshold",
+      "Mix",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Living Mosaic",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Conway",
+          "Pattern": "Clip",
+          "Speed": 0.4924,
+          "Cell Size": 0.5899,
+          "Gap": 0.1,
+          "Palette": "Phosphor",
+          "Age Span": 0.534,
+          "Trail": 0.0,
+          "Feed": 0.6,
+          "Clip Colour": 1.0,
+          "Backdrop": 0.0
+        }
+      },
+      {
+        "name": "Brian's Brain",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Brian's Brain",
+          "Pattern": "Clip",
+          "Speed": 0.534,
+          "Cell Size": 0.4254,
+          "Gap": 0.15,
+          "Palette": "Ice",
+          "Age Span": 0.534,
+          "Trail": 0.5,
+          "Feed": 0.5,
+          "Clip Colour": 0.0,
+          "Backdrop": 0.6
+        }
+      },
+      {
+        "name": "Clip Stencil",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Day & Night",
+          "Pattern": "Clip",
+          "Speed": 0.534,
+          "Cell Size": 0.4254,
+          "Gap": 0.24,
+          "Palette": "Mono",
+          "Age Span": 0.534,
+          "Trail": 0.2314,
+          "Feed": 1.0,
+          "Clip Colour": 0.0,
+          "Backdrop": 0.0
+        }
+      },
+      {
+        "name": "Ghost Trails",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.6,
+          "Density": 0.35,
+          "Rule": "Conway",
+          "Pattern": "Clip",
+          "Speed": 0.4924,
+          "Cell Size": 0.4937,
+          "Gap": 0.24,
+          "Palette": "Phosphor",
+          "Age Span": 0.534,
+          "Trail": 0.6834,
+          "Feed": 0.3,
+          "Clip Colour": 0.0,
+          "Backdrop": 0.2
+        }
+      },
+      {
+        "name": "Star Wars Burn",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Star Wars",
+          "Pattern": "Clip",
+          "Speed": 0.534,
+          "Cell Size": 0.4254,
+          "Gap": 0.15,
+          "Palette": "Heat",
+          "Age Span": 0.4337,
+          "Trail": 0.5,
+          "Feed": 0.4,
+          "Clip Colour": 0.0,
+          "Backdrop": 0.5
+        }
+      },
+      {
+        "name": "Spectrum Bloom",
+        "params": {
+          "Edges": "Torus",
+          "Noise": 0.0,
+          "Auto Reseed": true,
+          "Smooth": 0.35,
+          "Density": 0.35,
+          "Rule": "Life without Death",
+          "Pattern": "Clip",
+          "Speed": 0.4337,
+          "Cell Size": 0.4254,
+          "Gap": 0.24,
+          "Palette": "Spectrum",
+          "Age Span": 0.6667,
+          "Trail": 0.2991,
+          "Feed": 0.1,
+          "Clip Colour": 0.0,
+          "Backdrop": 0.35
+        }
+      }
+    ]
+  }
+}

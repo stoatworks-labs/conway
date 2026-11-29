@@ -1,0 +1,389 @@
+{
+  "SW Conway": {
+    "uid": "LF01",
+    "kind": "source",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Rule",
+        "type": "choice",
+        "options": [
+          "Conway",
+          "HighLife",
+          "Day & Night",
+          "Seeds",
+          "Life without Death",
+          "Maze",
+          "Replicator",
+          "Diamoeba",
+          "2x2",
+          "Morley",
+          "Anneal",
+          "Brian's Brain",
+          "Star Wars"
+        ],
+        "default": "Conway",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0,
+          10.0,
+          11.0,
+          12.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Edges",
+        "type": "choice",
+        "options": [
+          "Torus",
+          "Dead"
+        ],
+        "default": "Torus",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Speed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4923737645149231
+      },
+      {
+        "name": "Smooth",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3499999940395355
+      },
+      {
+        "name": "Pattern",
+        "type": "choice",
+        "options": [
+          "Soup",
+          "R-pentomino",
+          "Acorn",
+          "Diehard",
+          "Gosper Gun",
+          "Gliders"
+        ],
+        "default": "Soup",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Density",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3499999940395355
+      },
+      {
+        "name": "Seed",
+        "type": "kept"
+      },
+      {
+        "name": "Auto Reseed",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Noise",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Audio",
+        "type": "kept"
+      },
+      {
+        "name": "Audio Steps",
+        "type": "kept"
+      },
+      {
+        "name": "Audio Seeds",
+        "type": "kept"
+      },
+      {
+        "name": "Cell Size",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.49367961287498474
+      },
+      {
+        "name": "Gap",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.23999999463558197
+      },
+      {
+        "name": "Palette",
+        "type": "choice",
+        "options": [
+          "Phosphor",
+          "Heat",
+          "Ice",
+          "Mono",
+          "Spectrum"
+        ],
+        "default": "Phosphor",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Age Span",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5340200066566467
+      },
+      {
+        "name": "Trail",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.29905200004577637
+      }
+    ]
+  },
+  "SW Conway Over": {
+    "uid": "LF02",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "kept"
+      },
+      {
+        "name": "Rule",
+        "type": "choice",
+        "options": [
+          "Conway",
+          "HighLife",
+          "Day & Night",
+          "Seeds",
+          "Life without Death",
+          "Maze",
+          "Replicator",
+          "Diamoeba",
+          "2x2",
+          "Morley",
+          "Anneal",
+          "Brian's Brain",
+          "Star Wars"
+        ],
+        "default": "Conway",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0,
+          10.0,
+          11.0,
+          12.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Edges",
+        "type": "choice",
+        "options": [
+          "Torus",
+          "Dead"
+        ],
+        "default": "Torus",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Speed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4923737645149231
+      },
+      {
+        "name": "Smooth",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3499999940395355
+      },
+      {
+        "name": "Pattern",
+        "type": "choice",
+        "options": [
+          "Soup",
+          "R-pentomino",
+          "Acorn",
+          "Diehard",
+          "Gosper Gun",
+          "Gliders",
+          "Clip"
+        ],
+        "default": "Clip",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0
+        ],
+        "default_value": 6.0
+      },
+      {
+        "name": "Density",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3499999940395355
+      },
+      {
+        "name": "Seed",
+        "type": "kept"
+      },
+      {
+        "name": "Auto Reseed",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Noise",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Threshold",
+        "type": "kept"
+      },
+      {
+        "name": "Feed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.30000001192092896
+      },
+      {
+        "name": "Audio",
+        "type": "kept"
+      },
+      {
+        "name": "Audio Steps",
+        "type": "kept"
+      },
+      {
+        "name": "Audio Seeds",
+        "type": "kept"
+      },
+      {
+        "name": "Cell Size",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.49367961287498474
+      },
+      {
+        "name": "Gap",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.23999999463558197
+      },
+      {
+        "name": "Palette",
+        "type": "choice",
+        "options": [
+          "Phosphor",
+          "Heat",
+          "Ice",
+          "Mono",
+          "Spectrum"
+        ],
+        "default": "Phosphor",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Age Span",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5340200066566467
+      },
+      {
+        "name": "Trail",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.29905200004577637
+      },
+      {
+        "name": "Clip Colour",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Backdrop",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3499999940395355
+      },
+      {
+        "name": "Mix",
+        "type": "kept"
+      }
+    ]
+  }
+}

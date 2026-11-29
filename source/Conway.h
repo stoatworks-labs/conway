@@ -163,6 +163,29 @@ public:
 	{
 		unprimed = on;
 	}
+	/// --redraw's negative control, with the next: every draw counts as a new
+	/// frame, so a repeat draw of the same instant is not recognised.
+	void SetRepeatGuardForTest( bool on )
+	{
+		repeatGuard = on;
+	}
+	/// --redraw's and --follower's negative control: the analyser's filters
+	/// snap to their targets on a draw with no time in it.
+	void SetSnapWithoutTimeForTest( bool on )
+	{
+		analyser.SetSnapWithoutTimeForTest( on );
+	}
+	/// --alpha's negative control: the source writes premultiplied colour and
+	/// the Over reads its premultiplied clip's alpha a second time.
+	void SetAlphaTwiceForTest( bool on )
+	{
+		alphaTwiceForTest = on;
+	}
+	/// True if the last draw was the same instant drawn again.
+	bool LastDrawRepeated() const
+	{
+		return repeated;
+	}
 
 	GLuint StateTextureID() const
 	{
@@ -242,8 +265,12 @@ private:
 	Grid grid;
 	Grid gridOverride;
 
-	//Time. Resolume has sent both seconds and milliseconds (see millpond).
+	//Time. Resolume sends milliseconds, the harness seconds: the unit is voted
+	//on against the wall clock. lastRawTime and lastWallTime are the last
+	//COUNTED draw's; a repeat draw of the same instant moves neither.
 	double hostTime = -1.0, lastRawTime = -1.0, lastWallTime = -1.0, wallStart = -1.0;
+	bool counted  = false;
+	int repeatRun = 0;
 	double clockScale = 0.0;
 	int secondsVotes = 0, millisVotes = 0;
 	double now = 0.0, lastNow = -1.0;
@@ -304,6 +331,9 @@ private:
 	bool mirrorForTest        = false;
 	bool floatClockForTest    = false;
 	bool clearOnResizeForTest = false;
+	bool alphaTwiceForTest    = false;
+	bool repeatGuard          = true;
+	bool repeated             = false;
 };
 
 } // namespace conway
