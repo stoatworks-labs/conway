@@ -41,7 +41,7 @@ have lived forty generations green, the just-dead trailing.*
 > could only confirm some controls one at a time: all 14 of the source's valued controls and 7 of
 > the effect's, with the rest inconclusive (none dead). The harness's own sweep (every one of the
 > 41 parameters moves the picture) covers the rest. Software rendering tells you nothing about a
-> GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING.
+> GPU or about speed. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 12 presets exactly; the gate passed 15 checks and failed none (2 skipped).
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -443,7 +443,7 @@ whatever Resolume leaves bound can't change their picture. Before, only the draw
   them in a show. The v0.1.1 fixes are proven by the harness, not in Resolume. Everything numeric
   was compiled, rendered and measured offline against the plugin classes themselves in a headless
   GL context, plus an `oxbow` load. No real audio has reached it in a host: the audio controls
-  were checked with a synthetic spectrum only. v0.1.1 on Windows: WINDOWS_PENDING.
+  were checked with a synthetic spectrum only. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 12 presets exactly; the gate passed 15 checks and failed none (2 skipped).
 - **Never seen on camera footage**, only on Resolume's bundled CG loops and the harness's card.
 - **Only ever run on an Apple M4 Max**, although the macOS build contains an Intel slice. On
   Windows, see the note at the top of this guide.

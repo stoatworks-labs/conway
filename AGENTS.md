@@ -12,7 +12,7 @@ Public at github.com/stoatworks-labs/conway, released at **v0.1.0** on
 under "Resolume's habits, found for v0.1.1" in the traps. On macOS Resolume has
 only driven it through its REST API (Arena 7.29, 2026-11-29: both plugins
 loaded, their controls harvested, the presets listed, recalled and drawn as
-stills); v0.1.1 on Windows: WINDOWS_PENDING.
+stills); v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 12 presets exactly; the gate passed 15 checks and failed none (2 skipped).
 
 ## The one idea
 
@@ -531,7 +531,7 @@ Assumed, or not done:
   harness against what Resolume does, not watched in Arena. Unknown there:
   the clock unit as conway's vote meets it, the FFT bins, whether events
   arrive as 1 then 0.
-- **v0.1.1 on Windows: WINDOWS_PENDING.**
+- **v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 12 presets exactly; the gate passed 15 checks and failed none (2 skipped).**
 - **Windows, in Resolume Arena 7.27.1, v0.1.0** (win-lab, Mesa llvmpipe, no GPU, no sound
   device, 2026-10-04): MSVC compiled it first time (ci.yml on the first push, then
   release.yml), and the DLLs release.yml built from the registered tree (b8c3ffb,

@@ -7,7 +7,7 @@
 > picture. It hasn't been used in a show or looked at in Arena's own window. On macOS it's also
 > loaded by [oxbow](https://github.com/stoatworks-labs/oxbow), a proper FFGL host that isn't
 > Resolume. On Windows v0.1.0's plugins pass the fleet's Arena gate in Resolume Arena 7.27.1 on
-> software rendering; v0.1.1 on Windows: WINDOWS_PENDING. Everything else is measured by an
+> software rendering; v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 12 presets exactly; the gate passed 15 checks and failed none (2 skipped). Everything else is measured by an
 > offline harness that drives the plugin classes themselves in a headless GL context, on this
 > Mac's GPU at two rasters and again on Apple's software renderer. It asks the plugin for the
 > published facts of Life and gets them, and every wrong model and one-character mutant I've
@@ -226,7 +226,7 @@ There's no OpenFX port. It was built and measured on macOS (Apple Silicon, M4 Ma
 
 ### In Resolume Arena, on Windows
 
-v0.1.1 on Windows: WINDOWS_PENDING.
+v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 12 presets exactly; the gate passed 15 checks and failed none (2 skipped).
 
 For v0.1.0, on Windows both plugins have been loaded: the DLLs release.yml built from the tagged tree
 load, register and render in Resolume Arena 7.27.1 on software rendering (win-lab, Mesa
@@ -293,7 +293,7 @@ What **isn't** verified yet:
 
 - **In Resolume on macOS, only driven through Arena's REST API** (controls read, presets
   listed, recalled and drawn as stills), and on Windows only v0.1.0 on software rendering with
-  no sound device (v0.1.1 on Windows: WINDOWS_PENDING). So the repeat guard, the clock over a
+  no sound device (v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 12 presets exactly; the gate passed 15 checks and failed none (2 skipped)). So the repeat guard, the clock over a
   session, the FFT bins and real audio haven't been tested in a host, only by the harness.
 - **Auto Reseed is a heuristic.** It looks for a population that repeats exactly with a
   period of 30 or less for 120 generations. Ash, oscillators and gliders on a torus all
